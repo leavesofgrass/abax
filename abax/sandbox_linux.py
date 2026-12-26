@@ -98,7 +98,11 @@ def build_bwrap_argv(bwrap: str, argv: "list[str]", scratch: str) -> "list[str]"
       instead of the host's, so the worker can't reach host device nodes or peek
       at other processes.
     * ``--tmpfs /tmp`` — a private, in-memory ``/tmp`` unconnected to the host, so
-      temp writes go nowhere real. TMPDIR is redirected into scratch by child_env.
+      the host's temp files are not visible. ``--remount-ro /tmp``, after the
+      scratch bind, then makes it read-only: the fail-closed selftest counts a
+      write under ``/tmp`` as an escape, and a writable private tmpfs made it
+      refuse to run wherever bwrap worked. TMPDIR is redirected into scratch by
+      child_env, so temp files still have a place to go.
     * ``--bind <scratch> <scratch>`` — the ONE writable path: the scratch dir is
       bound read-write at the same path inside the jail, matching what the worker
       and the selftest expect.
@@ -132,6 +136,10 @@ def build_bwrap_argv(bwrap: str, argv: "list[str]", scratch: str) -> "list[str]"
         "--tmpfs", "/tmp",
         # The single writable location: the scratch dir, at its real path.
         "--bind", scratch, scratch,
+        # Now close the private /tmp: nothing but scratch is writable. This comes
+        # after the bind, since a scratch dir under /tmp needs its mount point
+        # made first; the remount does not reach the scratch mount inside it.
+        "--remount-ro", "/tmp",
         # No network namespace with usable interfaces -> outbound sockets blocked.
         "--unshare-net",
         # Isolate the PID namespace.

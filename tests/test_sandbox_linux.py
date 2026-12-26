@@ -98,6 +98,34 @@ def test_build_bwrap_argv_binds_scratch_writable():
             assert cmd[i + 1] != scratch
 
 
+def test_build_bwrap_argv_makes_the_private_tmp_read_only():
+    """The jail's own /tmp must refuse writes, or the self-test calls it an escape.
+
+    A private tmpfs alone is writable, and ``sandbox.selftest`` counts any write
+    under /tmp as an escape, so strict mode refused to run wherever bwrap worked.
+    The remount must come after the scratch bind: a scratch folder under /tmp
+    needs its mount point made while /tmp can still be written.
+    """
+    scratch = "/tmp/abax-scratch"
+    cmd = sl.build_bwrap_argv("/usr/bin/bwrap", ["/usr/bin/python3"], scratch)
+    tail = cmd[: cmd.index("--")]
+    assert "--tmpfs" in tail
+    ro_idx = tail.index("--remount-ro")
+    assert tail[ro_idx + 1] == "/tmp"
+    assert tail.index("--tmpfs") < tail.index("--bind") < ro_idx
+
+
+def test_selftest_and_jail_agree_about_tmp():
+    """The self-test probes /tmp; the jail must name /tmp as read-only."""
+    import inspect
+
+    from abax import sandbox
+
+    assert '"/tmp"' in inspect.getsource(sandbox._can_write_outside)
+    cmd = sl.build_bwrap_argv("/usr/bin/bwrap", ["x"], "/var/scratch")
+    assert ["--remount-ro", "/tmp"] == cmd[cmd.index("--remount-ro"):][:2]
+
+
 def test_build_bwrap_argv_preserves_original_argv_tail():
     argv = ["/usr/bin/python3", "-X", "utf8", "-m", "abax.console_worker"]
     cmd = sl.build_bwrap_argv("/usr/bin/bwrap", argv, os.path.abspath("s"))
