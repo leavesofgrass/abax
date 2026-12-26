@@ -797,7 +797,20 @@ def _sumproduct_accel(ranges):
     return (value,) if handled else None
 
 
+def _as_range(arg):
+    """A computed array (a list of rows) as a ``RangeValue``; anything else as is.
+
+    ``A1:A3%``, ``A1:A3*2``, ``(A1:A3>15)*A1:A3`` and array literals reach a
+    function as a list of row lists, not as a ``RangeValue``."""
+    if isinstance(arg, list) and arg and all(isinstance(row, list) for row in arg):
+        return RangeValue(arg)
+    return arg
+
+
 def _sumproduct(args):
+    # Computed arrays count as ranges. They used to be dropped, which gave the
+    # sum of the plain ranges that were left (or 0): a wrong number, no error.
+    args = [_as_range(a) for a in args]
     ranges = [a for a in args if isinstance(a, RangeValue)]
     if not ranges:
         return 0.0
