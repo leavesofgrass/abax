@@ -65,6 +65,24 @@ def test_df_to_sheet_writes_an_empty_cell_for_a_missing_value(marker):
     assert wb.sheet.get_raw(2, 1) == "2"
 
 
+def test_a_signaling_decimal_nan_is_missing_not_a_crash():
+    # Comparing it with anything raises InvalidOperation, an ArithmeticError.
+    from decimal import Decimal
+
+    from abax.core.console_ns import is_missing
+
+    assert is_missing(Decimal("sNaN")) is True
+    assert is_missing(Decimal("NaN")) is True
+    assert is_missing(Decimal("0")) is False
+
+    wb = Workbook()
+    ns = build_namespace(wb)
+    ns["df_to_sheet"](_FakeFrame(["v", "n"], [[Decimal("sNaN"), 1], [Decimal("2.5"), 2]]))
+    assert wb.sheet.get_raw(1, 0) == ""
+    assert wb.sheet.get_raw(2, 0) == "2.5"
+    assert wb.sheet.get_raw(2, 1) == "2"
+
+
 def test_df_to_sheet_keeps_values_that_only_look_missing():
     wb = Workbook()
     ns = build_namespace(wb)

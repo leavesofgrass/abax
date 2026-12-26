@@ -274,7 +274,7 @@ so the non-iterative path (and `#CIRC!`) is unchanged.
 - **`test_pyz.py`** verifies that `pyz_main.py`'s top-level imports are
   stdlib-only, protecting the zipapp's cold-start path.
 - **CI matrix + quality gates.** `.github/workflows/ci.yml` runs `just check`
-  across Linux/macOS/Windows × Python 3.11–3.13, plus a benchmark-regression gate
+  across Linux/macOS/Windows × Python 3.11–3.15, plus a benchmark-regression gate
   (`scripts/bench_gate.py` vs. a committed baseline) and a ratcheting coverage
   floor on `abax/core`.
 

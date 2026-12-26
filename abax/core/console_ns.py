@@ -51,6 +51,8 @@ def is_missing(value) -> bool:
         return bool(value != value)
     except (TypeError, ValueError):       # an array in the cell: a value
         return False
+    except ArithmeticError:               # Decimal("sNaN") refuses any comparison
+        return True
 
 
 def _opt(name: str):

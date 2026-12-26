@@ -110,9 +110,11 @@ testpaths = ["tests"]
 # see ACL_GROUP in tests/conftest.py). Ungrouped tests distribute exactly as
 # they did before, and with no `-n` this does nothing at all.
 addopts = "--dist loadgroup"
-# A hung test fails after five minutes with every thread's stack, instead of
-# holding a runner until the job limit. `thread` also fires inside a blocking C
-# call and works in each xdist worker.
+# A hung test is stopped after five minutes with every thread's stack, instead
+# of holding a runner until the job limit. `thread` also fires inside a blocking
+# C call and works in each xdist worker. It stops the whole process, not only
+# the test: under xdist that is one worker, and in a serial run the tests after
+# the hung one do not run.
 timeout = 300
 timeout_method = "thread"
 # No "-q" here: addopts stacks with command-line flags, so a conventional
