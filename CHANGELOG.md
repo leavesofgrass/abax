@@ -56,7 +56,7 @@ All notable changes to abax are documented here. The format follows
   numbers change. The same data is shown as a table, and *Data → new sheet*
   copies it into a worksheet.
 - **RF exposure estimates** (47 CFR § 1.1310 and § 1.1307(b)(3)).
-  - 11 formula functions:
+  - 13 formula functions, which bring the total to 714:
     - `MPELIMIT`, `MPEEFIELD`, `MPEHFIELD`: MPE limits for both tiers
     - `PWRDENSITY`: far-field power density
     - `MPEDIST`: compliance distance
@@ -64,16 +64,22 @@ All notable changes to abax are documented here. The format follows
     - `AVGPOWER`: time-averaged power
     - `EXEMPTERP`, `EXEMPTMINDIST`: the exemption threshold and λ/2π
     - `SARLIMIT`, `SAR`: SAR limits and SAR = σE²/ρ
+    - `EXEMPTSAR(freq_hz, distance_m)`: the SAR-based exemption threshold in
+      watts, from 0.3 to 6 GHz and 0.5 to 40 cm
+    - `MODEDUTY(mode)`: the OET-65 Supplement B duty factor for a mode, to use
+      with `AVGPOWER`. A mode the table does not list is refused.
   - *Tools → Radio → RF exposure estimate (MPE)* evaluates a whole station.
     It has an accessible density-versus-distance graph with both limits and
     compliance distances marked, states results in words, and says plainly
     that it is an estimate.
-  - Only rules verified from primary text are built in. Ground reflection is
-    free space (×1), full in-phase reflection (×4), or a factor you enter, and
-    the duty cycle is an input. The tests check that the § 1.1307 exemption
-    table matches the ×4 model.
-  - OET-65's per-mode duty factors and reflection factor, the P_th formula for
-    0.5–40 cm, and ICNIRP levels are left out, and documented as such.
+  - Only rules verified from primary text are built in. The tests check that
+    the § 1.1307 exemption table matches the ×4 model.
+  - `PWRDENSITY` and `MPEDIST` default to free space (×1). OET-65's factor for
+    realistic ground is 2.56, which you can pass as the reflection factor.
+  - The dialog offers free space (×1), full in-phase reflection (×4) or a
+    factor you enter, and you enter the duty cycle. Its exemption row uses the
+    ERP table, not the SAR-based threshold.
+  - ICNIRP levels are left out, and documented as such.
 - **Smith chart matches complex loads.**
   - `rf.l_match_complex` finds every lossless L-network, in both topologies,
     for a load R + jX. Each solution is verified numerically.
@@ -96,12 +102,49 @@ All notable changes to abax are documented here. The format follows
 - `core.science.engnum` — parse and format engineering-notation values.
 - The Qt compatibility layer now exports `QAccessible` / `QAccessibleEvent`,
   so custom-painted widgets can notify assistive technology.
+- **Percent in formulas:** `=50%` gives 0.5. It was a syntax error, although
+  the formula reference already described it. `%` also works on cells and
+  ranges (`=A1%`).
+- **Python 3.15** is in the CI test matrix and the package classifiers.
+  - `pymc` is not installed there, since it does not install on 3.15.
+    `abax deps`, the dependency report and the feature chooser say that it
+    needs Python 3.14 or older.
+  - On Windows, `windows-curses` is not requested on 3.15, so the curses view
+    is not available there. The Textual view is not affected.
+- **A Linux check in a container** (`Dockerfile.dev`,
+  `scripts/linux-check.sh`, `docs/linux-check.md`): lint, tests, the strict
+  docs build and the zipapp build, run on a copy of the project.
+
+### Changed
+
+- **A `+` or `-` after `%` now adds or subtracts.** `=10%-3` used to be 10
+  modulo -3; it is now 0.1 minus 3, as in Excel and gnumeric. `=10%3` is still
+  modulo.
+- **A release is published only after CI passes** on the same commit. The
+  workflow token is read-only except in the two publishing jobs.
+- **CI also runs weekly and by hand**, its jobs have time limits, and a test
+  that hangs is stopped after five minutes.
+- **Dependabot** proposes weekly updates to the workflow actions and Python
+  dependencies. `ruff` stays pinned by hand, now at 0.17.8.
+- **The `science` extra no longer caps `wrapt`** below 2.4.
+- **`just clean` only lists** the build output; `just clean --apply` removes
+  it.
+- **`just lint` checks the whole repository**, not only the package.
 
 ### Fixed
 
 - **The Smith chart's L-network ignored the load's reactance.** It matched
   only the resistive part, so its suggested components were wrong for any
   reactive load. It now designs for the full complex load.
+- **`SUMPRODUCT` dropped computed arrays.** An argument such as `A1:A3*2` or
+  `(A1:A3>15)*A1:A3` was ignored, which gave a wrong number with no error.
+- **Missing values from pandas were written as the text `nan`.** With pandas 3,
+  `df_to_sheet` now writes NaN, NaT and `pd.NA` as empty cells. The Stata and
+  SPSS import does the same, where `pd.NA` made it fail. A signaling decimal
+  NaN also counts as missing.
+- **The Linux sandbox refused to run code in strict mode** wherever `bwrap`
+  worked. Its private `/tmp` was writable, which the self-test counts as an
+  escape. It is now read-only, and the scratch folder stays writable.
 
 ## [0.1.20] — 2026-08-10
 
