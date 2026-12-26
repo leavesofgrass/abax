@@ -126,6 +126,72 @@ def test_selftest_and_jail_agree_about_tmp():
     assert ["--remount-ro", "/tmp"] == cmd[cmd.index("--remount-ro"):][:2]
 
 
+class _FakeSocket:
+    """A socket whose connect() raises one chosen error (or none)."""
+
+    def __init__(self, error):
+        self._error = error
+
+    def settimeout(self, _seconds):
+        pass
+
+    def connect(self, _address):
+        if self._error is not None:
+            raise self._error
+
+    def close(self):
+        pass
+
+
+_LO = [(1, "lo")]
+_LO_AND_ETH = [(1, "lo"), (2, "eth0")]
+
+
+@pytest.mark.parametrize(
+    ("name", "interfaces", "confined"),
+    [
+        ("EPERM", _LO_AND_ETH, True),
+        ("EACCES", _LO_AND_ETH, True),
+        # An empty network namespace (bwrap --unshare-net): no route, only lo.
+        ("ENETUNREACH", _LO, True),
+        ("ENETDOWN", _LO, True),
+        # The same error on a computer that is only offline is not confinement.
+        ("ENETUNREACH", _LO_AND_ETH, False),
+        ("ENETDOWN", _LO_AND_ETH, False),
+        ("ENETUNREACH", [], False),
+        # These mean the packet left, or could have: the stack was reachable.
+        ("ECONNREFUSED", _LO, False),
+        ("ETIMEDOUT", _LO, False),
+        ("EHOSTUNREACH", _LO, False),
+    ],
+)
+def test_selftest_network_probe_reads_each_errno(monkeypatch, name, interfaces, confined):
+    """The self-test's probe must call an unshared network confined.
+
+    Under ``--unshare-net`` connect() fails with ENETUNREACH. The probe counted
+    only EPERM and EACCES as confined, so the self-test raised SandboxEscape
+    inside a working jail.
+    """
+    import errno
+    import socket
+
+    from abax import sandbox
+
+    error = OSError(getattr(errno, name), name)
+    monkeypatch.setattr(socket, "socket", lambda *a, **k: _FakeSocket(error))
+    monkeypatch.setattr(socket, "if_nameindex", lambda: interfaces, raising=False)
+    assert sandbox._can_open_socket() is (not confined)
+
+
+def test_selftest_network_probe_calls_a_connection_an_escape(monkeypatch):
+    import socket
+
+    from abax import sandbox
+
+    monkeypatch.setattr(socket, "socket", lambda *a, **k: _FakeSocket(None))
+    assert sandbox._can_open_socket() is True
+
+
 def test_build_bwrap_argv_preserves_original_argv_tail():
     argv = ["/usr/bin/python3", "-X", "utf8", "-m", "abax.console_worker"]
     cmd = sl.build_bwrap_argv("/usr/bin/bwrap", argv, os.path.abspath("s"))

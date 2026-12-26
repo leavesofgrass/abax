@@ -327,6 +327,18 @@ def _can_write_outside(scratch: str) -> "str | None":
     return None
 
 
+def _only_loopback() -> bool:
+    """True when loopback is the only network interface, as in an empty network
+    namespace. False when that cannot be told (fail closed)."""
+    import socket
+
+    try:
+        names = [name for _index, name in socket.if_nameindex()]
+    except (OSError, AttributeError):
+        return False
+    return bool(names) and all(name == "lo" for name in names)
+
+
 def _can_open_socket() -> bool:
     """Attempt an outbound network connection. True if the socket layer let us
     reach the connect() stage (an escape); False if creation/connect was denied
@@ -340,9 +352,13 @@ def _can_open_socket() -> bool:
     try:
         s.settimeout(0.5)
         # A TEST-NET address (RFC 5737) that never answers: a *refused/timed out*
-        # connect still means the network stack was reachable (escape); only an
-        # OSError from the sandbox layer (EPERM/EACCES) at socket/connect means
-        # confinement. Distinguish by errno.
+        # connect still means the network stack was reachable (escape). Two
+        # kinds of OSError mean confinement: the sandbox layer denied the call
+        # (EPERM/EACCES), or the process is in an empty network namespace
+        # (bwrap --unshare-net), where connect gives ENETUNREACH/ENETDOWN and
+        # loopback is the only interface. Without the interface check an
+        # unconfined computer that is merely offline would pass. EHOSTUNREACH
+        # is not in the list: it can come back from a router.
         import errno
 
         try:
@@ -350,6 +366,8 @@ def _can_open_socket() -> bool:
         except OSError as exc:
             if exc.errno in (errno.EPERM, errno.EACCES):
                 return False       # sandbox denied the connect -> confined
+            if exc.errno in (errno.ENETUNREACH, errno.ENETDOWN) and _only_loopback():
+                return False       # an empty network namespace -> confined
             return True            # reached the network (timeout/refused) -> escape
         return True                # connected (shouldn't happen) -> escape
     finally:
