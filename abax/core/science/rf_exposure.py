@@ -10,19 +10,21 @@ What this module implements, and where each piece comes from:
 * **Exemption threshold** — 47 CFR § 1.1307(b)(3)(i)(C), Table 1: the ERP at or
   below which a fixed source at distance R is exempt from routine evaluation.
   It applies only at R ≥ λ/2π.
+* **SAR-based exemption threshold** — 47 CFR § 1.1307(b)(3)(i)(B): the power
+  P_th at or below which a source 0.5 to 40 cm from a person, at 0.3 to 6 GHz,
+  is exempt. The formula is an image in the eCFR; it was read from the Federal
+  Register's typeset copy (85 FR 18143, April 1, 2020).
 * **Power density** — the far-field relation S = F·EIRP / (4πR²), where F is a
   power-density reflection factor: 1 for free space, 4 for full in-phase
-  ground reflection (the reflected field doubles the total field). The
+  ground reflection (the reflected field doubles the total field), and 2.56 for
+  OET Bulletin 65's realistic ground (the field grows 1.6 times). The
   § 1.1307 exemption table is exactly this relation with F = 4 applied to ERP
   (EIRP = 1.64·ERP), which the tests check row by row.
+* **Duty factors** — OET Bulletin 65 Supplement B (1997), Table 2.
 * **SAR** — the definitional relation SAR = σ·E²/ρ.
 
-Deliberately *not* included (not verified from primary sources when this was
-written): the § 1.1307(b)(3)(i)(B) SAR-based threshold P_th for 0.5–40 cm
-(the formula is an image in the eCFR), OET Bulletin 65 Supplement B's per-mode
-duty factors and its ground-reflection factor, and ICNIRP reference levels.
-The duty cycle is therefore an input, and any reflection factor other than
-1 or 4 must be supplied by the caller.
+Not included: ICNIRP reference levels, and a duty factor for any mode that
+Supplement B's table does not list (FT8, for one).
 
 These are **estimates**. They are not a substitute for a station evaluation
 under 47 CFR § 97.13(c) and § 1.1307(b), and the far-field relation is not a
@@ -41,6 +43,7 @@ import math
 C = 299_792_458.0            # speed of light, m/s
 DIPOLE_GAIN = 1.64           # half-wave dipole gain, linear (47 CFR 1.1307(b)(3)(i)(C))
 FULL_REFLECTION = 4.0        # power-density factor for full in-phase reflection
+OET65_REFLECTION = 2.56      # OET-65 realistic ground: field x1.6, so 1.6 squared
 
 TIERS = ("controlled", "uncontrolled")
 _TIER_ALIASES = {
@@ -91,6 +94,25 @@ _EXEMPT_TABLE = (
     (300.0, 1500.0, lambda f, r: 0.0128 * r * r * f),
     (1500.0, 100000.0, lambda f, r: 19.2 * r * r),
 )
+
+# 47 CFR 1.1307(b)(3)(i)(B): where the SAR-based threshold may be used.
+SAR_EXEMPT_MHZ = (300.0, 6000.0)
+SAR_EXEMPT_M = (0.005, 0.40)
+
+# OET Bulletin 65 Supplement B, Table 2: (key, label, duty factor). "Heavy speech
+# processing" is the table's own condition for 50 %. It has no AM row; an AM
+# carrier is continuous, so the Carrier row applies.
+DUTY_MODES = (
+    ("ssb", "SSB, no speech processing", 0.20),
+    ("ssb_processed", "SSB, heavy speech processing", 0.50),
+    ("fm", "Voice FM", 1.0),
+    ("fsk", "FSK or RTTY", 1.0),
+    ("afsk", "AFSK over SSB", 1.0),
+    ("cw", "CW, conversational", 0.40),
+    ("carrier", "Carrier, also used for AM", 1.0),
+)
+_DUTY_FACTORS = {key: factor for key, _label, factor in DUTY_MODES}
+_DUTY_ALIASES = {"rtty": "fsk", "am": "carrier"}
 
 
 def normalize_tier(tier: str) -> str:
@@ -151,6 +173,20 @@ def sar(conductivity_s_per_m: float, e_rms_v_per_m: float, density_kg_m3: float)
     return conductivity_s_per_m * e_rms_v_per_m ** 2 / density_kg_m3
 
 
+def duty_factor(mode: str) -> float:
+    """The OET-65 Supplement B Table 2 duty factor for ``mode``, 0 … 1.
+
+    ``mode`` is a key of :data:`DUTY_MODES` (``ssb``, ``ssb_processed``, ``fm``,
+    ``fsk``, ``afsk``, ``cw``, ``carrier``), ``rtty`` or ``am``. Case, spaces and
+    hyphens do not matter. Raises ValueError for a mode the table does not list.
+    """
+    key = "_".join(str(mode).lower().replace("-", " ").replace("_", " ").split())
+    key = _DUTY_ALIASES.get(key, key)
+    if key not in _DUTY_FACTORS:
+        raise ValueError(f"no FCC duty factor for mode {mode!r}")
+    return _DUTY_FACTORS[key]
+
+
 def average_power(peak_w: float, duty_cycle: float = 1.0, tx_fraction: float = 1.0) -> float:
     """Time-averaged power, W: peak (PEP) × mode duty cycle × fraction of the
     averaging period spent transmitting. Both fractions are 0 … 1."""
@@ -169,8 +205,9 @@ def eirp_w(power_at_antenna_w: float, gain_dbi: float) -> float:
 def power_density(eirp_watts: float, distance_m: float, reflection: float = 1.0) -> float:
     """Far-field power density, mW/cm²: S = F·EIRP / (4πR²).
 
-    ``reflection`` is the power-density factor F: 1 for free space, 4 for full
-    in-phase reflection (field doubled). Requires distance > 0.
+    ``reflection`` is the power-density factor F: 1 for free space,
+    :data:`OET65_REFLECTION` for realistic ground, 4 for full in-phase
+    reflection (field doubled). Requires distance > 0.
     """
     if distance_m <= 0:
         raise ValueError("distance must be > 0")
@@ -221,21 +258,54 @@ def exemption_threshold_erp(f_mhz: float, distance_m: float) -> float:
     return min(row[2](f_mhz, distance_m) for row in rows)
 
 
+def sar_exemption_threshold(f_mhz: float, distance_m: float) -> float:
+    """Threshold power P_th (W) from 47 CFR § 1.1307(b)(3)(i)(B).
+
+    A single source is exempt from routine evaluation when the greater of its
+    available maximum time-averaged power and its ERP is no more than this.
+    With f in GHz and d in cm, in milliwatts::
+
+        ERP20 = 2040 f   (0.3 <= f < 1.5)      P_th = ERP20 (d / 20)^x  (d <= 20)
+              = 3060     (1.5 <= f <= 6)            = ERP20             (20 < d <= 40)
+        x = -log10(60 / (ERP20 sqrt(f)))
+
+    Raises ValueError outside 0.3 to 6 GHz or 0.5 to 40 cm.
+    """
+    if not SAR_EXEMPT_MHZ[0] <= f_mhz <= SAR_EXEMPT_MHZ[1]:
+        raise ValueError("the SAR-based threshold applies only from 0.3 to 6 GHz")
+    if not SAR_EXEMPT_M[0] <= distance_m <= SAR_EXEMPT_M[1]:
+        raise ValueError("the SAR-based threshold applies only from 0.5 to 40 cm")
+    f_ghz = f_mhz / 1000.0
+    d_cm = distance_m * 100.0
+    erp20_mw = 2040.0 * f_ghz if f_ghz < 1.5 else 3060.0
+    if d_cm > 20.0:
+        return erp20_mw / 1000.0
+    x = -math.log10(60.0 / (erp20_mw * math.sqrt(f_ghz)))
+    return erp20_mw * (d_cm / 20.0) ** x / 1000.0
+
+
 def evaluate_station(*, f_mhz: float, power_w: float, feedline_loss_db: float = 0.0,
                      gain_dbi: float = 0.0, duty_cycle: float = 1.0,
-                     tx_fraction: float = 1.0, reflection: float = 1.0,
+                     tx_fraction: float = 1.0, reflection: float = OET65_REFLECTION,
                      distance_m: float | None = None) -> dict:
     """The whole chain for one station, as the RF exposure dialog shows it.
 
     Returns a dict with ``avg_power_w`` (at the antenna), ``eirp_w``,
     ``erp_w``, ``limits`` (per tier), ``compliance_m`` (per tier), and — when
     ``distance_m`` is given — ``density`` (mW/cm²), ``percent`` (per tier),
-    ``exempt_threshold_erp_w`` (or None where the table does not apply) and
-    ``exempt`` (True/False/None).
+    ``exempt_threshold_erp_w`` (or None where the table does not apply),
+    ``exempt`` (True/False/None), and the same pair for the SAR-based path at
+    0.5 to 40 cm: ``sar_threshold_w`` and ``sar_exempt``. Either path is enough
+    for an exemption.
+
+    ``sar_exempt`` compares the greater of the ERP and the transmitter's average
+    power before feed-line loss, which is the cautious reading of the rule's
+    "available maximum time-averaged power".
     """
     if feedline_loss_db < 0:
         raise ValueError("feed-line loss must be >= 0 dB")
-    p_ant = average_power(power_w, duty_cycle, tx_fraction) * 10.0 ** (-feedline_loss_db / 10.0)
+    p_tx = average_power(power_w, duty_cycle, tx_fraction)
+    p_ant = p_tx * 10.0 ** (-feedline_loss_db / 10.0)
     eirp = eirp_w(p_ant, gain_dbi)
     out = {
         "avg_power_w": p_ant,
@@ -257,4 +327,10 @@ def evaluate_station(*, f_mhz: float, power_w: float, feedline_loss_db: float = 
             thr = None
         out["exempt_threshold_erp_w"] = thr
         out["exempt"] = None if thr is None else out["erp_w"] <= thr
+        try:
+            p_th = sar_exemption_threshold(f_mhz, distance_m)
+        except ValueError:
+            p_th = None
+        out["sar_threshold_w"] = p_th
+        out["sar_exempt"] = None if p_th is None else max(p_tx, out["erp_w"]) <= p_th
     return out
