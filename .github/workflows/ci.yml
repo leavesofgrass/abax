@@ -1,6 +1,8 @@
 name: CI
 
-# Runs on every push and pull request. Four concerns, four jobs:
+# Runs on every push and pull request, weekly, and by hand. The weekly run finds
+# breakage that arrives from outside, such as a new release of a dependency.
+# Four concerns, four jobs:
 #   check    — lint + test + pyz build across the OS x Python matrix (mirrors
 #              `just check`).
 #   science  — one extra runner that installs the heavy data-science extras and
@@ -11,7 +13,7 @@ name: CI
 #   bench    — recalc throughput + memory regression gate vs a committed baseline.
 # Windows AppContainer confinement — confined code may write its scratch dir and
 # may NOT write beside it or open a socket — is verified by the `check` matrix's
-# four windows-latest cells, on every push. It used to be skipped on Actions
+# five windows-latest cells, on every push. It used to be skipped on Actions
 # entirely, on a claim that hosted runners cannot launch a confined child; two
 # probe runs disproved that (see tests/conftest.py). The one test still gated
 # there reaches the confinement through ConsoleBridge and is covered by the
@@ -20,10 +22,15 @@ name: CI
 on:
   push:
   pull_request:
+  # Scheduled runs use the default branch only.
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
 
-# One in-flight run per ref; a new push cancels the previous run.
+# One in-flight run per ref and event; a new push cancels the previous push run,
+# but the weekly run cannot cancel one a release is waiting for.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -46,11 +53,13 @@ jobs:
   check:
     name: check (${{ matrix.os }} / py${{ matrix.python }})
     runs-on: ${{ matrix.os }}
+    # Generous: this job runs the suite serially, then builds the zipapp.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ["3.11", "3.12", "3.13", "3.14"]
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v5
 
@@ -102,7 +111,7 @@ jobs:
   # that failed 2-3 tests per run under `-n auto`.
   #
   # One cell, three files, a couple of minutes. Deliberately not folded into the
-  # 12-cell matrix — this is about process count, not about Python versions.
+  # 15-cell matrix — this is about process count, not about Python versions.
   sandbox-xdist:
     name: windows confinement tier (parallel, issue #12)
     runs-on: windows-latest
@@ -139,19 +148,19 @@ jobs:
   # The `check` matrix installs `[dev,thin]`, and `thin` deliberately contains
   # NONE of the heavy data-science libraries — so eight test modules and ~25
   # `pytest.importorskip` gates (numpy, pandas, scipy, pyarrow, matplotlib via
-  # pingouin -> seaborn, lifelines) skip silently on all 12 cells of every run.
+  # pingouin -> seaborn, lifelines) skip silently on all 15 cells of every run.
   # Until this job the science stack was installed only by release.yml, i.e.
   # first exercised at tag time: for a project whose headline feature is
   # statistics and data science, that half was effectively untested in CI.
   # The fix is deliberately narrow — ONE cell (ubuntu-latest / 3.13), because
   # the stack is a large download and the code behind those gates is
-  # platform-independent pure Python. It does not widen the 12-cell matrix.
+  # platform-independent pure Python. It does not widen the 15-cell matrix.
   #
   # `hdf5`, `stats-io` and `satellite` are installed too. They were held back on
   # a CI download budget that turned out not to bind: each is a SINGLE
   # dependency (h5py, pyreadstat, sgp4), a few MB between them — not the ~0.84 GB
   # `[all]` install the budget was really about. Their import gates were the last
-  # ones skipping on all 12 matrix cells.
+  # ones skipping on all 15 matrix cells.
   science:
     name: science extras (numpy/pandas/scipy suite the matrix skips)
     runs-on: ubuntu-latest
@@ -220,6 +229,7 @@ jobs:
   coverage:
     name: coverage (abax/core + abax/engine ratchets)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
@@ -276,6 +286,7 @@ jobs:
   bench:
     name: benchmark regression gate
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
 
