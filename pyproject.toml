@@ -38,7 +38,10 @@ dependencies = []   # core is stdlib-only; everything else is optional
 [project.optional-dependencies]
 dev      = ["pytest", "pytest-xdist", "pytest-timeout", "pytest-cov", "ruff==0.17.8", "build"]
 docs     = ["mkdocs-material"]     # build the documentation site (`mkdocs build`); pulls mkdocs
-tui      = ["textual", "windows-curses; sys_platform == 'win32'"]  # curses TUI needs windows-curses on Windows (textual pulls rich transitively)
+# The curses TUI needs windows-curses on Windows (textual pulls rich
+# transitively). windows-curses has wheels up to Python 3.14 and no source
+# release, so on 3.15 it is left out and only the Textual view is available.
+tui      = ["textual", "windows-curses; sys_platform == 'win32' and python_version < '3.15'"]
 gui      = ["PySide6-Essentials"]  # LGPL Qt Widgets/Gui/Core only — no QtWebEngine/Addons
 gui-pyqt = ["PyQt6"]               # GPL/commercial alternative binding
 excel    = ["openpyxl"]

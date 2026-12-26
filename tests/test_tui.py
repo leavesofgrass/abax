@@ -5,6 +5,8 @@ No real terminal is created (spec §12).
 
 from __future__ import annotations
 
+import pytest
+
 from abax.engine.document import Document
 from abax.tui import (
     THEMES,
@@ -60,7 +62,8 @@ def test_vim_dispatch_navigation():
 
 def test_arrow_keys_navigate_the_sheet():
     """Arrow keys (curses int key codes) move the cursor like h/j/k/l."""
-    import curses
+    # Absent on Windows with Python 3.15: windows-curses has no release for it.
+    curses = pytest.importorskip("curses")
 
     from abax.tui.keys import _handle_key
 
@@ -681,7 +684,8 @@ def test_visual_escape_cancels_selection():
 
 def test_visual_movement_via_arrow_keys():
     """Arrow keys extend the visual selection exactly like h/j/k/l."""
-    import curses
+    # Absent on Windows with Python 3.15: windows-curses has no release for it.
+    curses = pytest.importorskip("curses")
 
     from abax.tui.keys import _handle_key
 
@@ -1316,7 +1320,8 @@ def test_describe_overlay_renders_rows():
 def test_backspace_variants_delete_during_insert():
     # Over SSH with keypad mode, Backspace arrives as curses.KEY_BACKSPACE (263),
     # NOT the raw 0x7f/0x08 — deleting a typo "did nothing" from PowerShell->SSH.
-    import curses
+    # Absent on Windows with Python 3.15: windows-curses has no release for it.
+    curses = pytest.importorskip("curses")
 
     from abax.tui.keys import _handle_key
 
@@ -1399,7 +1404,8 @@ def test_bad_formula_is_contained_not_fatal():
 
 
 def test_page_and_edge_navigation():
-    import curses
+    # Absent on Windows with Python 3.15: windows-curses has no release for it.
+    curses = pytest.importorskip("curses")
 
     from abax.tui.keys import _handle_key
 

@@ -72,6 +72,19 @@ def test_pyproject_marker_and_installer_limit_agree():
         f"pymc; python_version < '{major}.{minor}'"]
 
 
+def test_windows_curses_is_not_asked_for_on_python_3_15():
+    """windows-curses has wheels up to Python 3.14 and no source release.
+
+    Without the limit, ``pip install abax[tui]`` (and so ``thin`` and ``all``)
+    fails on Windows with Python 3.15. The Textual view needs no curses.
+    """
+    data = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    tui = data["project"]["optional-dependencies"]["tui"]
+    curses = [dep for dep in tui if dep.startswith("windows-curses")]
+    assert curses == ["windows-curses; sys_platform == 'win32' and python_version < '3.15'"]
+    assert "textual" in tui
+
+
 # --- the reports ------------------------------------------------------------
 
 

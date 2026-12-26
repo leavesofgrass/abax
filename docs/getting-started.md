@@ -55,7 +55,7 @@ If you have `just` installed, `just install` runs the full developer setup for y
 |-------|----------|-----------|
 | `gui` | `PySide6-Essentials` (LGPL-3.0) | The Qt desktop GUI — recommended default binding (no QtWebEngine) |
 | `gui-pyqt` | `PyQt6` (GPL/commercial) | An alternative Qt binding; the GUI runs unchanged on either |
-| `tui` | `textual`, `windows-curses` (Windows only) | Richer terminal UI support — `windows-curses` is what makes the curses TUI run on Windows |
+| `tui` | `textual`, `windows-curses` (Windows only, Python 3.14 or older) | Richer terminal UI support — `windows-curses` is what makes the curses TUI run on Windows. It has no release for Python 3.15 yet; the Textual view works there |
 | `excel` | `openpyxl` | Reading and writing `.xlsx` workbooks |
 | `fast-io` | `msgspec`, `platformdirs` | Faster JSON and OS-correct config/data paths |
 | `terminal` | `pyte` | A true PTY terminal panel. On Windows the ConPTY backend also needs `pywinpty`, which **no pip extra installs** (not even `all`) — it comes from `abax deps` or the first-launch feature chooser |
