@@ -207,6 +207,23 @@ def newest_python(key: str) -> str | None:
     return f"{major}.{minor - 1}"
 
 
+def unsupported_notes(packages=None) -> list[str]:
+    """One line per Python limit, for reports: why a package is left out.
+
+    ``["Needs Python 3.14 or older: pymc"]`` on Python 3.15; empty when every
+    package in *packages* (default: the full set) has a release for this Python.
+    The key fact comes first, so it is what a 40-cell Braille line shows.
+    """
+    by_limit: dict[tuple[int, int], list[str]] = {}
+    for pip, _mod in (ALL if packages is None else packages):
+        if not supported(pip):
+            names = by_limit.setdefault(FIRST_UNSUPPORTED_PYTHON[pip], [])
+            if pip not in names:
+                names.append(pip)
+    return [f"Needs Python {major}.{minor - 1} or older: {', '.join(names)}"
+            for (major, minor), names in sorted(by_limit.items())]
+
+
 def installed(import_name: str) -> bool:
     try:
         return importlib.util.find_spec(import_name) is not None

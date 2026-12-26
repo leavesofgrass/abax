@@ -539,6 +539,8 @@ def _cmd_deps() -> int:
         print(f"Attempted {len(todo)} package(s): {', '.join(todo)}")
     have = sum(1 for _pip, mod in autodeps.ALL if autodeps.installed(mod))
     print(f"Optional dependencies present: {have}/{len(autodeps.ALL)}")
+    for note in autodeps.unsupported_notes():
+        print(note)
     return 0
 
 

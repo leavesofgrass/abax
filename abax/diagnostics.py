@@ -179,6 +179,8 @@ def format_deps() -> str:
         on = "on" if autodeps.enabled() else "off"
         lines.append(f"  auto-install: {on}  ({present}/{len(autodeps.ALL)} optional "
                      "packages present; run 'abax deps' to fetch the rest)")
+        # 'abax deps' never fetches these, so say why the count stays short.
+        lines.extend(f"  {note}" for note in autodeps.unsupported_notes())
     except Exception:
         pass
     lines.append("")

@@ -72,6 +72,47 @@ def test_pyproject_marker_and_installer_limit_agree():
         f"pymc; python_version < '{major}.{minor}'"]
 
 
+# --- the reports ------------------------------------------------------------
+
+
+def test_reason_lines_name_the_package_and_the_python(monkeypatch):
+    _on(monkeypatch, 3, 15)
+    assert autodeps.unsupported_notes() == ["Needs Python 3.14 or older: pymc"]
+    _on(monkeypatch, 3, 14)
+    assert autodeps.unsupported_notes() == []
+
+
+def _deps_report(monkeypatch):
+    from abax import diagnostics
+    from abax.core import pandoc, ptyterm
+
+    monkeypatch.setattr(pandoc, "available", lambda: False)
+    monkeypatch.setattr(ptyterm, "pty_available", lambda: False)
+    return diagnostics.format_deps().splitlines()
+
+
+def test_dependency_report_says_why_pymc_is_absent(installs, monkeypatch):
+    _on(monkeypatch, 3, 15)
+    lines = _deps_report(monkeypatch)
+    assert "  Needs Python 3.14 or older: pymc" in lines
+    _on(monkeypatch, 3, 14)
+    assert not [ln for ln in _deps_report(monkeypatch) if "Needs Python" in ln]
+
+
+def test_deps_command_says_why_pymc_is_skipped(installs, monkeypatch, capsys):
+    from abax import app
+
+    _on(monkeypatch, 3, 15)
+    assert app._cmd_deps() == 0
+    out = capsys.readouterr().out.splitlines()
+    assert "Needs Python 3.14 or older: pymc" in out
+    assert "pymc" not in installs
+
+    _on(monkeypatch, 3, 14)
+    assert app._cmd_deps() == 0
+    assert "Needs Python" not in capsys.readouterr().out
+
+
 # --- the chooser ------------------------------------------------------------
 
 
