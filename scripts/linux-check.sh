@@ -3,7 +3,8 @@
 # folder mounted read-only at /src. See docs/linux-check.md.
 #
 #   linux-check.sh                      all four steps
-#   linux-check.sh tests/test_cli.py    only pytest, with these arguments
+#   linux-check.sh tests/test_clipboard.py
+#                                       only pytest, with these arguments
 #
 # A failed step does not stop the next one. The exit code is 1 if any failed.
 set -uo pipefail

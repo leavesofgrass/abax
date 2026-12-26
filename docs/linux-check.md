@@ -31,7 +31,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --cpus 4 --memory 8g --network none -v "$(pwd
 ```
 
 To run chosen tests only, add pytest arguments at the end, for example
-`tests/test_cli.py`. The other three steps are then left out.
+`tests/test_clipboard.py`. The other three steps are then left out.
 
 ## What it does
 
