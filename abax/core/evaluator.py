@@ -169,16 +169,10 @@ def evaluate(node: Any, resolver: Resolver, ctx: "EvalContext | None" = None) ->
             return _implicit_intersection(node.operand, resolver, ctx)
         val = evaluate(node.operand, resolver, ctx)
         if isinstance(val, (list, RangeValue)):
-            # Unary +/- broadcasts element-wise over an array.
+            # Unary + / - / % broadcasts element-wise over an array.
             from .spill import as_grid
-            sign = -1.0 if node.op == "-" else 1.0
-            return [[_unary_num(v, sign) for v in row] for row in as_grid(val)]
-        if is_error(val):
-            return val
-        n = _num(val)
-        if is_error(n):
-            return n
-        return -n if node.op == "-" else n
+            return [[_unary_scalar(node.op, v) for v in row] for row in as_grid(val)]
+        return _unary_scalar(node.op, val)
     if isinstance(node, A.Error):
         return CellError(node.code)
     if isinstance(node, A.ArrayLiteral):
@@ -214,11 +208,16 @@ def _implicit_intersection(operand: Any, resolver: Resolver, ctx: "EvalContext |
     return val
 
 
-def _unary_num(v: Any, sign: float) -> Any:
+def _unary_scalar(op: str, v: Any) -> Any:
+    """Prefix ``+`` / ``-`` or postfix ``%`` applied to one value."""
     if is_error(v):
         return v
     n = _num(v)
-    return n if is_error(n) else sign * n
+    if is_error(n):
+        return n
+    if op == "%":
+        return n / 100.0
+    return -n if op == "-" else n
 
 
 def _eval_binary(node: A.Binary, resolver: Resolver, ctx: "EvalContext | None" = None) -> Any:

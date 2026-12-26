@@ -82,6 +82,8 @@ class ArrayLiteral:
 
 @dataclass(frozen=True, slots=True)
 class Unary:
+    """A one-operand operator: prefix ``+``, ``-`` or ``@``, or postfix ``%``."""
+
     op: str
     operand: Any
 

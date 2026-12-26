@@ -425,8 +425,9 @@ def _rf_complexable(name: str, spec: tuple):
 # to the MHz the FCC tables use. Power density is in mW/cm², the FCC unit.
 
 def _rx_args(args, spec):
-    """Parse ``spec`` entries: ("num", default|_R), ("tier", default) or
-    ("text", default). Returns the values or a CellError."""
+    """Parse ``spec`` entries: ("num", default|_R), ("tier", default),
+    ("sarkind", default), ("mode", default|_R) or ("text", default). Returns
+    the values or a CellError."""
     vals = []
     for i, (kind, dflt) in enumerate(spec):
         raw = _arg(args, i, None)
@@ -442,7 +443,7 @@ def _rx_args(args, spec):
             except (ValueError, TypeError):
                 return CellError(CellError.VALUE)
         else:
-            # a misspelled tier or SAR kind is a bad argument, not a domain error
+            # a misspelled tier, SAR kind or mode is a bad argument, not a domain error
             from ..science import rf_exposure as X
 
             text = _text(raw)
@@ -451,6 +452,8 @@ def _rx_args(args, spec):
                     X.normalize_tier(text)
                 elif kind == "sarkind":
                     X.sar_limit("uncontrolled", text)
+                elif kind == "mode":
+                    X.duty_factor(text)
             except ValueError:
                 return CellError(CellError.VALUE)
             vals.append(text)
@@ -458,7 +461,9 @@ def _rx_args(args, spec):
 
 
 def _rx_call(fn_name: str, spec, *, hz_arg: int | None = None, none_is_na: bool = False,
-             pick: str | None = None):
+             pick: str | None = None, doc: str | None = None):
+    """``doc`` becomes the function's docstring; completion reads its first line
+    as the signature when ``completion.SIGNATURES`` has no entry."""
     def wrapper(args):
         from ..science import rf_exposure as X
 
@@ -476,6 +481,7 @@ def _rx_call(fn_name: str, spec, *, hz_arg: int | None = None, none_is_na: bool 
         if out is None and none_is_na:
             return CellError(CellError.NA)
         return out
+    wrapper.__doc__ = doc
     return wrapper
 
 

@@ -7,10 +7,17 @@ Grammar (lowest to highest precedence)::
     additive   := term ( (+ -) term )*
     term       := factor ( (* / %) factor )*
     factor     := unary ( ^ factor )?            # ^ is right-associative
-    unary      := (+ -) unary | primary
+    unary      := (+ -) unary | percent
+    percent    := intersect ( % )*               # postfix: 50% is 0.5
+    intersect  := @ intersect | @ (+ -) unary | postfix
     postfix    := primary ( '(' args ')' )*      # direct application -> Call
     primary    := NUMBER | STRING | REF | RANGE
                 | NAME '(' args ')' | '(' comparison ')'
+
+``%`` has two meanings, told apart by the next token. When that token can only
+start an operand (``10%3``, ``A1%(B1)``) it is abax's long-standing modulo;
+otherwise it is postfix percent. ``+`` and ``-`` count as "otherwise", so
+``10%-3`` is 0.1 - 3, as in Excel and gnumeric.
 
 Returns an AST built from :mod:`abax.core.ast_nodes`.
 """
@@ -34,6 +41,13 @@ def _split_sheet(text: str) -> tuple[str, str]:
     if len(sheet) >= 2 and sheet[0] == "'" and sheet[-1] == "'":
         sheet = sheet[1:-1].replace("''", "'")
     return sheet, ref
+
+
+# Tokens that can only begin an operand. A ``%`` in front of one is modulo.
+_OPERAND_START = frozenset({
+    "NUMBER", "STRING", "ERROR", "REF", "RANGE", "SPILL", "STRUCTREF", "NAME",
+    "LPAREN", "LBRACE",
+})
 
 
 class _Parser:
@@ -101,11 +115,40 @@ class _Parser:
 
     def unary(self):
         t = self.peek()
-        # '@' is the implicit-intersection prefix (take a single value from an
-        # array/range); '+'/'-' are the arithmetic signs.
-        if t and t.kind == "OP" and t.value in ("+", "-", "@"):
+        if t and t.kind == "OP" and t.value in ("+", "-"):
             op = self.next().value
             return A.Unary(op, self.unary())
+        return self.percent()
+
+    def percent(self):
+        """An operand followed by zero or more postfix ``%`` signs. Binds tighter
+        than ``^`` and the signs: ``2^50%`` is 2^0.5 and ``-50%`` is -(50%)."""
+        node = self.intersect()
+        while self._at_postfix_percent():
+            self.next()
+            node = A.Unary("%", node)
+        return node
+
+    def _at_postfix_percent(self) -> bool:
+        t = self.peek()
+        if t is None or t.kind != "OP" or t.value != "%":
+            return False
+        after = self.toks[self.i + 1] if self.i + 1 < len(self.toks) else None
+        if after is None:
+            return True
+        # '@' is only ever a prefix, so it starts an operand too.
+        return after.kind not in _OPERAND_START and after.value != "@"
+
+    def intersect(self):
+        """``@``, the implicit-intersection prefix (take a single value from an
+        array/range). It applies before ``%``: ``@A1:A3%`` is ``(@A1:A3)%``."""
+        t = self.peek()
+        if t and t.kind == "OP" and t.value == "@":
+            self.next()
+            nxt = self.peek()
+            if nxt and nxt.kind == "OP" and nxt.value in ("+", "-"):
+                return A.Unary("@", self.unary())
+            return A.Unary("@", self.intersect())
         return self.postfix()
 
     def postfix(self):
