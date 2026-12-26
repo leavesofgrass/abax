@@ -118,7 +118,7 @@ All notable changes to abax are documented here. The format follows
 ### Changed
 
 - **A `+` or `-` after `%` now adds or subtracts.** `=10%-3` used to be 10
-  modulo -3; it is now 0.1 minus 3, as in Excel and gnumeric. `=10%3` is still
+  modulo -3; it is now 0.1 minus 3. `=10%3` is still
   modulo.
 - **A release is published only after CI passes** on the same commit. The
   workflow token is read-only except in the two publishing jobs.
