@@ -51,5 +51,6 @@ deps:
 check: lint test pyz pyz-smoke
     @echo "All checks passed."
 
-clean:
-    rm -rf dist/ build/ *.pyz *.egg-info __pycache__ .pytest_cache _stage/
+# Lists build output; `just clean --apply` removes it.
+clean *args:
+    {{python}} scripts/clean.py {{args}}
