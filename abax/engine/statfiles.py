@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime as _dt
 from pathlib import Path
 
+from ..core.console_ns import is_missing
 from ..core.sheet import Sheet
 from ..core.workbook import Workbook
 
@@ -72,13 +73,10 @@ def _is_stat_path(path: Path) -> bool:
 def _stringify(value) -> str:
     """Render one DataFrame cell as abax cell text.
 
-    ``None``/``NaN`` -> ``""``; whole floats collapse to ints (``3.0`` -> ``3``);
+    ``None``/``NaN``/``pd.NA`` -> ``""``; whole floats collapse to ints (``3.0`` -> ``3``);
     dates/datetimes render as ISO strings so the engine recognises them.
     """
-    if value is None:
-        return ""
-    # pandas NaN / NaT: not equal to itself.
-    if value != value:  # noqa: PLR0124 - NaN check without importing numpy
+    if is_missing(value):
         return ""
     if isinstance(value, _dt.datetime):
         # Drop a midnight time component so a pure date reads as a date.
