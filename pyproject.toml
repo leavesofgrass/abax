@@ -36,7 +36,7 @@ classifiers = [
 dependencies = []   # core is stdlib-only; everything else is optional
 
 [project.optional-dependencies]
-dev      = ["pytest", "pytest-xdist", "pytest-timeout", "pytest-cov", "ruff==0.15.20", "build"]
+dev      = ["pytest", "pytest-xdist", "pytest-timeout", "pytest-cov", "ruff==0.17.8", "build"]
 docs     = ["mkdocs-material"]     # build the documentation site (`mkdocs build`); pulls mkdocs
 tui      = ["textual", "windows-curses; sys_platform == 'win32'"]  # curses TUI needs windows-curses on Windows (textual pulls rich transitively)
 gui      = ["PySide6-Essentials"]  # LGPL Qt Widgets/Gui/Core only — no QtWebEngine/Addons
