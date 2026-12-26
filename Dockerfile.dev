@@ -1,0 +1,36 @@
+# Development image for the Linux check. See docs/linux-check.md.
+# It holds Python, the Qt system libraries and the dependencies, never abax.
+FROM python:3.13.18-slim-trixie
+
+# libegl1 and libgl1 are what CI installs. The rest is on GitHub's Ubuntu
+# runners already, but not in a slim image: Qt links the libraries even when
+# it draws offscreen, and without a font every text width is wrong.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libegl1 libgl1 \
+        libglib2.0-0t64 libfontconfig1 libdbus-1-3 libxkbcommon0 \
+        fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install the extras through abax's own metadata, then take abax out again, so
+# the tests can only import it from the source they run in. Only pyproject.toml
+# is copied: a source change does not rebuild this layer.
+WORKDIR /deps
+COPY pyproject.toml ./
+RUN touch README.md \
+    && pip install --no-cache-dir ".[dev,thin,docs]" \
+    && pip uninstall -y abax
+
+# The same two settings CI uses.
+ENV PYTHONUTF8=1 \
+    QT_QPA_PLATFORM=offscreen
+
+# Not root: the permission tests mean nothing when every file is writable.
+RUN useradd --create-home dev
+USER dev
+
+# Stop the build here if a Qt library is missing.
+RUN python -c "from PySide6.QtWidgets import QApplication; QApplication([])"
+
+WORKDIR /src
+ENTRYPOINT ["bash", "/src/scripts/linux-check.sh"]

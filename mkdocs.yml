@@ -100,3 +100,4 @@ nav:
   - Reference:
       - Architecture: architecture.md
       - Licensing: licensing.md
+      - Linux check: linux-check.md
