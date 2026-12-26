@@ -267,6 +267,9 @@ FUNCTIONS.update({
     "AVGPOWER": _rx_call("average_power", (("num", _R), ("num", 1.0), ("num", 1.0))),
     "EXEMPTERP": _rx_call("exemption_threshold_erp", (("num", _R), ("num", _R)), hz_arg=0),
     "EXEMPTMINDIST": _rx_call("exemption_min_distance", (("num", _R),), hz_arg=0),
+    "EXEMPTSAR": _rx_call("sar_exemption_threshold", (("num", _R), ("num", _R)), hz_arg=0,
+                          doc="EXEMPTSAR(freq_hz, distance_m)"),
+    "MODEDUTY": _rx_call("duty_factor", (("mode", _R),), doc="MODEDUTY(mode)"),
     "SARLIMIT": _rx_call("sar_limit", (("tier", _U), ("sarkind", "whole_body"))),
     "SAR": _rx_call("sar", (("num", _R), ("num", _R), ("num", _R))),
 })

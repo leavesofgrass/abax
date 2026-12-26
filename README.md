@@ -2,7 +2,7 @@
 
 A keyboard-first **statistics and data-science workstation** — an integrated
 environment for data work, built on a fast, scriptable spreadsheet. Load a
-dataset, explore it with **712 formula functions** (statistics and
+dataset, explore it with **714 formula functions** (statistics and
 distributions, financial, engineering, database, and **RF/amateur-radio**),
 run built-in analyses (regression, t-tests, ANOVA, correlation), reshape it
 with pivot/group-by and recode, visualize it, hand a selection off to pandas,
