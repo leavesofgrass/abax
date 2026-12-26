@@ -55,8 +55,11 @@ class DependencyChooser(QDialog):
                         "fast settings. No data-science or Jupyter stack.")
         thin.clicked.connect(lambda: self._apply_preset("thin"))
         allb = QPushButton("All  (~0.6 GB)", self)
-        allb.setToolTip("Everything abax can use: the full data-science / ML "
-                        "stack, Parquet, Jupyter, and Bayesian modeling.")
+        allb.setToolTip("Everything this Python supports: the data-science / ML "
+                        "stack, Parquet, Jupyter, and Bayesian modeling."
+                        if autodeps.newest_python("bayes") is None else
+                        "Everything this Python supports: the data-science / ML "
+                        "stack, Parquet, and Jupyter.")
         allb.clicked.connect(lambda: self._apply_preset("all"))
         presets.addWidget(thin)
         presets.addWidget(allb)
@@ -73,7 +76,10 @@ class DependencyChooser(QDialog):
                           for _pip, mod in autodeps.FEATURES.get(key, []))
             size = "installed" if present else (f"~{mb} MB" if mb < 1000 else
                                                 f"~{mb / 1000:.1f} GB")
-            cb = QCheckBox(f"{label}   ({size})", self)
+            newest = None if present else autodeps.newest_python(key)
+            text = (f"{label}   ({size})" if newest is None else
+                    f"Needs Python {newest} or older: {label}")
+            cb = QCheckBox(text, self)
             cb.setToolTip(detail)
             sub = QLabel(f"    {detail}", self)
             sub.setWordWrap(True)
@@ -81,6 +87,8 @@ class DependencyChooser(QDialog):
             if present:
                 cb.setChecked(True)
                 cb.setEnabled(False)                 # already there
+            elif newest is not None:
+                cb.setEnabled(False)                 # no release for this Python
             self._boxes[key] = cb
             col.addWidget(cb)
             col.addWidget(sub)
