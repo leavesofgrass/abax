@@ -53,7 +53,7 @@ straight in the GUI.
 
 - **Selection statistics** — select a range and the status bar shows Sum,
   Average, Min, Max, and Count instantly (see the [GUI guide](gui-guide.md)).
-- **Formula functions** — 712 of them (100% of the curated Excel/Gnumeric target),
+- **Formula functions** — 714 of them (100% of the curated Excel/Gnumeric target),
   including the full aggregate and statistics families (`AVERAGE`, `MEDIAN`,
   `STDEV`, `VAR`, `PERCENTILE`, `QUARTILE`, `CORREL`, `COVAR`, `SKEW`, `KURT`,
   `RANK`, …) and statistical distributions (`NORMDIST`, `TDIST`, `FDIST`,
@@ -522,6 +522,9 @@ in the console) — is a separate **`bayes`** extra. It's included in `all` (and
 the **All** chooser preset), but you can install everything *except* it
 with `pip install ".[thin,parquet,science,jupyter]"` to save ~0.15 GB. *(Not to
 be confused with the stdlib-only naive-Bayes `bayes` engine above.)*
+
+`pymc` needs Python 3.14 or older. On Python 3.15 both `bayes` and `all` install
+without it.
 
 See also: [data & analysis](data-analysis.md) for the reshaping/reporting tools
 and the console namespace · [formula reference](formula-reference.md) for the

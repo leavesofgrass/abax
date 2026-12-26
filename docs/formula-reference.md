@@ -48,7 +48,7 @@ function calls.
 | `*` | multiply | `=4*3` | `12` |
 | `/` | divide | `=10/4` | `2.5` |
 | `^` | power (right-associative) | `=2^3^2` | `512` |
-| `%` | percent (postfix) | `=50%` | `0.5` |
+| `%` | percent (postfix), or modulo between two values | `=50%` | `0.5` |
 | `&` | text concatenation | `="a"&"b"` | `ab` |
 | `=` | equal | `=2=2` | `TRUE` |
 | `<>` | not equal | `=2<>3` | `TRUE` |
@@ -62,6 +62,17 @@ function calls.
 `^` is **right-associative**, so `2^3^2` is `2^(3^2)` = `512`, not `64`.
 Arithmetic and comparison operators **broadcast** over ranges/arrays (see
 [Dynamic arrays and spill](#dynamic-arrays-and-spill)).
+
+`%` has two meanings, decided by what comes after it.
+
+- **Modulo** when a second operand follows: `=10%3` gives `1`.
+- **Percent** otherwise, which divides by 100: `=200*10%` gives `20`.
+- A `+` or `-` after `%` adds or subtracts: `=10%-3` gives `-2.9`, which is
+  0.1 minus 3.
+- Percent binds tighter than `^` and a leading sign: `=2^50%` is 2 to the power
+  0.5, about `1.414`.
+- It works on each value of a range: with 10, 20 and 30 in A1:A3,
+  `=SUM(A1:A3%)` gives `0.6`.
 
 ### Literals and values
 
@@ -148,6 +159,9 @@ SUM/AVERAGE rules; booleans count as `1`/`0`).
 | `SUMPRODUCT` | Sum of element-wise products | `SUMPRODUCT(range, range, ...)` | `=SUMPRODUCT(A1:A3,B1:B3)` | dot product |
 | `SUBTOTAL` | Aggregate by function number 1–11 (AVERAGE…VARP; 101–111 accepted) | `SUBTOTAL(function_num, ref, ...)` | `=SUBTOTAL(9,A1:A4)` | sum of range |
 | `AGGREGATE` | Like `SUBTOTAL` plus 12–19 (MEDIAN…QUARTILE.EXC); options 2/3/6/7 ignore errors in the data | `AGGREGATE(function_num, options, ref, [k])` | `=AGGREGATE(14,6,A1:A5,2)` | 2nd largest, errors skipped |
+
+`SUMPRODUCT` also takes computed arrays. With 10, 20 and 30 in A1:A3,
+`=SUMPRODUCT((A1:A3>15)*A1:A3)` gives `50`.
 
 ### Conditional aggregate
 
@@ -1183,9 +1197,9 @@ check these against the question pool's answer key.
 | `IMAGEFREQ` | Image frequency of a superheterodyne receiver | `IMAGEFREQ(signal_hz, if_hz, [high_side_lo=TRUE])` | `=IMAGEFREQ(14.2e6,9e6)` → `32200000` |
 
 **RF exposure** — 47 CFR § 1.1310 MPE/SAR limits and the § 1.1307(b)(3)
-exemption threshold. Frequencies in Hz; power density in mW/cm² (the FCC unit).
+exemption thresholds. Frequencies in Hz; power density in mW/cm² (the FCC unit).
 `tier` is `"uncontrolled"` (default, general population) or `"controlled"`
-(occupational). Estimates only — see [RF toolkit](rf-toolkit.md#rf-exposure-mpe-sar).
+(occupational). Estimates only — see [RF toolkit](rf-toolkit.md#rf-exposure-mpe--sar).
 
 | Function | Description | Syntax | Example |
 | --- | --- | --- | --- |
@@ -1200,6 +1214,12 @@ exemption threshold. Frequencies in Hz; power density in mW/cm² (the FCC unit).
 | `EXEMPTMINDIST` | Closest distance in metres where the FCC exemption table applies | `EXEMPTMINDIST(freq_hz)` | `=EXEMPTMINDIST(14.2e6)` → `3.36` |
 | `SARLIMIT` | FCC specific absorption rate limit in W/kg | `SARLIMIT([tier], [kind])` | `=SARLIMIT()` → `0.08` |
 | `SAR` | Specific absorption rate in W/kg from conductivity, RMS field, and tissue density | `SAR(conductivity_s_per_m, e_rms_v_per_m, density_kg_m3)` | `=SAR(0.5,40,1000)` → `0.8` |
+| `EXEMPTSAR` | FCC SAR-based exemption threshold in watts, at 0.3 to 6 GHz and 0.5 to 40 cm from a person | `EXEMPTSAR(freq_hz, distance_m)` | `=EXEMPTSAR(440e6,0.2)` → `0.8976` |
+| `MODEDUTY` | Duty factor of a transmitting mode, from OET Bulletin 65 Supplement B | `MODEDUTY(mode)` | `=MODEDUTY("cw")` → `0.4` |
+
+`EXEMPTSAR` gives `#NUM!` outside its frequency or distance range. `MODEDUTY`
+takes `ssb`, `ssb_processed`, `fm`, `fsk`, `rtty`, `afsk`, `cw`, `carrier` or
+`am`, and gives `#VALUE!` for a mode the table does not list, such as FT8.
 
 **Contest / activation logging** — dupe detection and QSO point values for
 POTA / SOTA / contest logs. Callsigns are normalised (uppercased, portable
@@ -1216,8 +1236,8 @@ primary table rows use mathematical notation the generator cannot render):
 
 | Function | Description |
 |---|---|
-| `ISDUPE` | TRUE when the value appears more than once in the range |
-| `MISMATCHLOSS` | Mismatch loss in dB between a source and load impedance |
+| `ISDUPE` | TRUE when this call, band and mode already appear in a range of earlier QSOs |
+| `MISMATCHLOSS` | Mismatch loss in dB from a reflection coefficient |
 | `RETURNLOSS` | Return loss in dB from an impedance mismatch |
 | `VSWR2GAMMA` | Reflection coefficient magnitude from a VSWR value |
 | `VSWRG` | VSWR of a transmission line from Gamma (reflection coefficient) |

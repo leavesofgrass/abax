@@ -61,7 +61,7 @@ If you have `just` installed, `just install` runs the full developer setup for y
 | `terminal` | `pyte` | A true PTY terminal panel. On Windows the ConPTY backend also needs `pywinpty`, which **no pip extra installs** (not even `all`) — it comes from `abax deps` or the first-launch feature chooser |
 | `parquet` | `pyarrow` | Parquet / Feather I/O |
 | `science` | numpy, pandas, scipy, pyarrow, scikit-learn, statsmodels, lifelines, pingouin, scikit-survival | The data-science / (bio)statistics stack behind the analysis, ML, and graphing tools |
-| `bayes` | pymc | Bayesian / probabilistic programming — split out because it's heavy (pytensor + arviz + numba/llvmlite, ~150 MB) |
+| `bayes` | pymc (Python 3.14 or older) | Bayesian / probabilistic programming — split out because it's heavy (pytensor + arviz + numba/llvmlite, ~150 MB). Left out on Python 3.15 |
 | `jupyter` | `nbformat`, `ipykernel`, `anywidget` | Notebook validation, the abax Jupyter kernel, and the editable-sheet widget ([jupyter.md](jupyter.md)) |
 | `sevenzip` | `py7zr` | Create / extract `.7z` archives in the file manager |
 | `charts` | `matplotlib` | Matplotlib rendering backend for embedded charts (the built-in SVG renderer always works without it) |

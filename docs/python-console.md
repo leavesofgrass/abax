@@ -110,6 +110,9 @@ push the result back into the grid:
 >>> df_to_sheet(top, "F1")                 # the 10 biggest rows, at F1
 ```
 
+A missing value (`None`, `NaN`, `NaT` or pandas' `NA`) is written as an empty
+cell.
+
 ## SQL across your sheets
 
 `sql()` treats each sheet as a table (the sheet name is the table name; the first

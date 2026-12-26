@@ -232,6 +232,14 @@ by [`abax/core/science/rf_exposure.py`](https://github.com/leavesofgrass/abax/bl
 | `EXEMPTMINDIST(freq_hz)` | λ/2π (m), the closest distance where that table applies |
 | `SARLIMIT([tier], [kind])` | SAR limit, W/kg, 47 CFR § 1.1310(b)–(c). `kind` is `whole_body`, `peak_1g` or `extremity_10g` |
 | `SAR(σ, e_rms, ρ)` | SAR = σ·E²/ρ, W/kg |
+| `EXEMPTSAR(freq_hz, distance_m)` | SAR-based exemption threshold (W), 47 CFR § 1.1307(b)(3)(i)(B); `#NUM!` outside 0.3–6 GHz or 0.5–40 cm |
+| `MODEDUTY(mode)` | duty factor of a mode, OET Bulletin 65 Supplement B, Table 2 |
+
+**SAR-based exemption.**
+- It covers a single source 0.5 to 40 cm from a person, at 0.3 to 6 GHz.
+- The source is exempt when the greater of its maximum time-averaged power and
+  its ERP is no more than the threshold.
+- `=EXEMPTSAR(440e6, 0.05)` gives about `0.225` W (440 MHz, 5 cm).
 
 **Tiers.**
 - `"uncontrolled"` (the default; `"general"` also works): general population,
@@ -257,15 +265,23 @@ by [`abax/core/science/rf_exposure.py`](https://github.com/leavesofgrass/abax/bl
 - The § 1.1307 exemption table is exactly this F = 4 model applied to ERP.
   Every row equals the general-population limit × πR² / 1.64, to the rule's
   rounding, and abax's tests check this.
-- OET Bulletin 65 recommends a smaller factor for typical ground. abax does not
-  preset it, because the bulletin could not be checked when this was written.
-  If you use it, enter it yourself from OET-65.
+- 2.56 is OET Bulletin 65's factor for realistic ground: the field grows
+  1.6 times.
+- `PWRDENSITY` and `MPEDIST` default to 1. Pass 2.56 yourself for OET-65's
+  ground.
+- The station evaluation function, `rf_exposure.evaluate_station`, defaults to
+  2.56. The dialog below starts at free space.
 
 **Duty cycle.**
-- Enter your own mode duty cycle and transmit time.
-- `1` (100 %) is the worst case and the default.
-- abax does not preset per-mode duty factors (OET-65 Supplement B has a table)
-  for the same reason as the reflection factor.
+- `1` (100 %) is the worst case and the default in `AVGPOWER`.
+- `MODEDUTY` gives OET-65's factor for a mode:
+  - `"ssb"` (no speech processing): 0.2
+  - `"ssb_processed"` (heavy speech processing): 0.5
+  - `"cw"` (conversational): 0.4
+  - `"fm"`, `"fsk"` or `"rtty"`, `"afsk"`, `"carrier"` or `"am"`: 1
+- A mode the table does not list, such as FT8, gives `#VALUE!`. Enter your own
+  duty factor for it.
+- Transmit time is a separate fraction, which you supply.
 
 **Multiple transmitters.** Under § 1.1307(b)(5), when a site's total exceeds the
 limit, every licensee whose source produces **more than 5 %** of the applicable
@@ -275,19 +291,17 @@ pool E0A04 words it as "5 percent or more".)
 **Worked example — 1500 W PEP on 10 m into an 8 dBi beam, SSB:**
 
 ```
-A1: =AVGPOWER(1500, 0.5, 0.5)             → 375      (W; your duty and on-time)
+A1: =AVGPOWER(1500, MODEDUTY("ssb_processed"), 0.5) → 375  (W; half the time on)
 A2: =A1*10^(8/10)                         → 2366     (W EIRP)
 A3: =MPEDIST(A2, 28.4e6, "uncontrolled", 4) → 18.4    (m, worst-case reflection)
 A4: =MPEDIST(A2, 28.4e6, "controlled", 4)   → 8.2     (m)
 A5: =EXEMPTERP(28.4e6, 20)                → 1711     (W ERP threshold at 20 m)
+A6: =MPEDIST(A2, 28.4e6, "uncontrolled", 2.56) → 14.7  (m, OET-65 ground)
 ```
 
-Not included, because they could not be verified from primary sources:
-- the § 1.1307(b)(3)(i)(B) SAR-based threshold P_th for distances of 0.5–40 cm
-- OET-65's per-mode duty factors and its ground-reflection factor
+Not included:
 - ICNIRP reference levels
-
-These are future work.
+- a duty factor for any mode that OET-65 Supplement B does not list
 
 ### RF exposure dialog
 
@@ -296,7 +310,8 @@ These are future work.
 - transmitter power (PEP) and feed-line loss
 - antenna gain (dBi)
 - duty cycle and transmit time in the averaging period
-- ground reflection: none, full (worst case) or a custom factor
+- ground reflection: none (the starting choice), full (worst case) or a custom
+  factor (enter 2.56 for OET-65's ground)
 - the distance to the nearest person
 
 It reports:
@@ -305,13 +320,15 @@ It reports:
 - the distance at which each limit is met
 - the density at your distance as a percent of each limit, stated in words
   ("below the limit" / "ABOVE the limit")
-- the § 1.1307 exemption check
+- the § 1.1307 exemption check (the ERP table only; use `EXEMPTSAR` for the
+  SAR-based threshold)
 
 The log-log graph of density against distance marks both limits, both
 compliance distances and your distance. Its written summary is also its
 screen-reader description, updated with every change. The same numbers are in
 the data table, and *Data → new sheet* copies them into a worksheet.
 
+## Link budget & propagation
 
 | Function | Returns |
 | --- | --- |
