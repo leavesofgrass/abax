@@ -1,0 +1,15 @@
+# Weekly update pull requests for the workflow actions and the Python extras.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Pinned on purpose: a new ruff brings new findings, so it moves by hand.
+      - dependency-name: ruff
