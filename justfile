@@ -21,7 +21,7 @@ test-fast *args:
     {{python}} -m pytest -n auto {{args}}
 
 lint:
-    {{python}} -m ruff check {{pkg}}/
+    {{python}} -m ruff check .
 
 # Formatting is opt-in: the repo hand-aligns some literal tables that the
 # formatter would reflow. Run `just fmt` to apply, `just fmt-check` to verify.
@@ -51,5 +51,6 @@ deps:
 check: lint test pyz pyz-smoke
     @echo "All checks passed."
 
-clean:
-    rm -rf dist/ build/ *.pyz *.egg-info __pycache__ .pytest_cache _stage/
+# Lists build output; `just clean --apply` removes it.
+clean *args:
+    {{python}} scripts/clean.py {{args}}

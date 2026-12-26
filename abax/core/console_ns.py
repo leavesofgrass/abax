@@ -38,6 +38,21 @@ class _LazyModule:
         return f"<module {name!r} (abax lazy — imports on first use)>"
 
 
+def is_missing(value) -> bool:
+    """True for ``None`` and for a library's "no value": NaN, NaT, ``pd.NA``.
+
+    Told apart by behaviour, because core may not import pandas: NaN and NaT
+    are the values that do not equal themselves, and ``pd.NA`` (whose
+    comparisons have no truth value at all) is known by its type name.
+    """
+    if value is None or type(value).__name__ == "NAType":
+        return True
+    try:
+        return bool(value != value)
+    except (TypeError, ValueError):       # an array in the cell: a value
+        return False
+
+
 def _opt(name: str):
     """Import a scientific package if present, else None."""
     try:
@@ -105,7 +120,10 @@ def build_namespace(workbook, refresh=None) -> dict:
         return _pd.DataFrame(rows)
 
     def df_to_sheet(df, top_left="A1", header=True):
-        """Write a pandas DataFrame to the sheet starting at ``top_left``."""
+        """Write a pandas DataFrame to the sheet starting at ``top_left``.
+
+        A missing value (None, NaN, NaT, ``pd.NA``) becomes an empty cell.
+        """
         from .reference import parse_a1
 
         r0, c0 = parse_a1(top_left)
@@ -117,7 +135,7 @@ def build_namespace(workbook, refresh=None) -> dict:
             r += 1
         for i in range(len(df)):
             for j, v in enumerate(df.iloc[i]):
-                sh.set_cell(r + i, c0 + j, "" if v is None else str(v))
+                sh.set_cell(r + i, c0 + j, "" if is_missing(v) else str(v))
         refresh()
 
     def sql(query):

@@ -8,14 +8,53 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
-# The release job needs write access to create the Release and upload assets.
+# Read-only by default. The two jobs that publish ask for what they need.
 permissions:
-  contents: write
+  contents: read
 
 env:
   PYTHONUTF8: "1"
 
 jobs:
+  # ── Wait for CI on this commit ──────────────────────────────────────────────
+  # Tag pushes only. Publishing cannot be undone, so nothing is published until a
+  # CI run of the same commit has passed. Pushing the tag starts such a run; an
+  # earlier passing run of the same commit (the push to main) counts too. Pull
+  # request runs do not count: they test a merge commit, not this one.
+  ci-passed:
+    name: Wait for CI on this commit
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for a passing CI run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          for try in $(seq 1 170); do
+            runs=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&per_page=100" \
+              --jq '.workflow_runs[] | select(.event != "pull_request") | "\(.status)/\(.conclusion)"') \
+              || runs="unknown/api-error"
+            echo "Try $try: ${runs:-no CI run yet}"
+            if grep -qx "completed/success" <<< "$runs"; then
+              echo "Passed: CI is green for $SHA"
+              exit 0
+            fi
+            # Every run finished and none passed. The first ten tries are left
+            # for the tag's own run to appear beside an older failed one.
+            if [ "$try" -gt 10 ] && [ -n "$runs" ] && ! grep -qv "^completed/" <<< "$runs"; then
+              echo "::error::Failed: CI did not pass for $SHA. Nothing is published."
+              exit 1
+            fi
+            sleep 60
+          done
+          echo "::error::Timed out waiting for CI on $SHA. Nothing is published."
+          exit 1
+
   # ── Wheel + sdist ──────────────────────────────────────────────────────────
   # abax is pure Python, so the wheel is `py3-none-any` and one build serves
   # every platform. This is the artifact to `pip install` when testing a release,
@@ -24,6 +63,7 @@ jobs:
   wheel:
     name: Build wheel + sdist
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -45,6 +85,7 @@ jobs:
   pyz:
     name: Build abax.pyz
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -69,6 +110,7 @@ jobs:
     name: Build AppImage (Linux, abax[all])
     needs: [wheel]
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - name: Fetch the built abax wheel (installed into the AppImage)
@@ -114,6 +156,7 @@ jobs:
   windows-binary:
     name: Build Windows binary
     runs-on: windows-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -166,6 +209,7 @@ jobs:
   macos-binary:
     name: Build macOS app (arm64)
     runs-on: macos-15
+    timeout-minutes: 120
     # Signing/notarization secrets, surfaced as env so the shared script (and its
     # skip-when-empty guard) can see them. Absent secrets → unsigned build.
     env:
@@ -229,13 +273,17 @@ jobs:
   # artifacts exist at release time.
   release:
     name: Publish GitHub Release
-    needs: [wheel, pyz, appimage, windows-binary, macos-binary]
+    needs: [ci-passed, wheel, pyz, appimage, windows-binary, macos-binary]
     if: >-
       startsWith(github.ref, 'refs/tags/v') && !cancelled()
+      && needs.ci-passed.result == 'success'
       && needs.wheel.result == 'success'
       && needs.pyz.result == 'success'
       && needs.appimage.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write        # create the Release and upload its assets
     steps:
       - name: Download all build artifacts
         uses: actions/download-artifact@v7
@@ -257,7 +305,7 @@ jobs:
   #   Environment: pypi   (must equal the `environment.name` below, or leave both blank)
   pypi:
     name: Publish to PyPI
-    needs: [wheel]
+    needs: [ci-passed, wheel]
     # **Tag pushes only.** Publishing is irreversible, so we deliberately do NOT
     # publish on `workflow_dispatch`: a manual run is for *testing* the build
     # (artifacts only), and firing PyPI from it would publish whatever version
@@ -265,6 +313,7 @@ jobs:
     # publish, push a `v*` tag.
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment:
       name: pypi
       url: https://pypi.org/p/abax

@@ -42,6 +42,10 @@ _SCIENCE = [
 # Bayesian stack, split out (pymc pulls pytensor + arviz + numba/llvmlite ~150 MB).
 # Still part of the default full-fat `ALL` set below.
 _BAYES = [("pymc", "pymc")]
+# pip name -> the first Python it has no release for. Matches the marker on the
+# `bayes` extra in pyproject.toml; change both together. The tables below still
+# list the package, so reports and the chooser can say why it is unavailable.
+FIRST_UNSUPPORTED_PYTHON: dict[str, tuple[int, int]] = {"pymc": (3, 15)}
 # Reference-grade NEC antenna solver (compiled C++/SWIG extension). Part of the
 # default full-fat `ALL` set; NOT in `thin`. May lack wheels on some platforms
 # (notably Windows), in which case the best-effort install just fails silently and
@@ -180,6 +184,29 @@ def enabled() -> bool:
     return True
 
 
+def _python() -> tuple[int, int]:
+    return sys.version_info[:2]
+
+
+def supported(pip_name: str) -> bool:
+    """False when *pip_name* has no release for the running Python."""
+    limit = FIRST_UNSUPPORTED_PYTHON.get(pip_name)
+    return limit is None or _python() < limit
+
+
+def newest_python(key: str) -> str | None:
+    """The newest Python feature *key* works on (``"3.14"``), or ``None``.
+
+    ``None`` means the running Python is fine.
+    """
+    limits = [FIRST_UNSUPPORTED_PYTHON[pip] for pip, _mod in FEATURES.get(key, [])
+              if not supported(pip)]
+    if not limits:
+        return None
+    major, minor = min(limits)
+    return f"{major}.{minor - 1}"
+
+
 def installed(import_name: str) -> bool:
     try:
         return importlib.util.find_spec(import_name) is not None
@@ -242,6 +269,8 @@ def ensure(packages, *, background: bool = True, force: bool = False) -> list[st
 
     ``packages`` is a list of ``(pip_name, import_name)`` pairs. Returns the pip
     names it will attempt (empty if disabled, all present, or already attempted).
+    A package with no release for this Python is never attempted, even with
+    ``force``, and gets no marker, so a later Python change is noticed.
     With ``force`` it ignores the once-per-machine markers (still skips packages
     already importable).
     """
@@ -250,7 +279,7 @@ def ensure(packages, *, background: bool = True, force: bool = False) -> list[st
     todo: list[str] = []
     with _lock:
         for pip, mod in packages:
-            if installed(mod):
+            if installed(mod) or not supported(pip):
                 continue
             if not force and _attempted(pip):
                 continue
