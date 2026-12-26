@@ -21,7 +21,7 @@ test-fast *args:
     {{python}} -m pytest -n auto {{args}}
 
 lint:
-    {{python}} -m ruff check {{pkg}}/
+    {{python}} -m ruff check .
 
 # Formatting is opt-in: the repo hand-aligns some literal tables that the
 # formatter would reflow. Run `just fmt` to apply, `just fmt-check` to verify.

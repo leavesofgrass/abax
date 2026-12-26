@@ -822,13 +822,16 @@ def _scan_source(path: Path) -> "list[str]":
 # a clean container) over the em dash in that file's docstring. Code that runs
 # on a user's machine or produces the artifact that does belongs in the class.
 #
-# Still out: tests/, conftest.py, scripts/, benchmarks/ and macros/ — dev-only
+# scripts/ is in as well: it holds the CI gates and the clean-up script, so a
+# decode error there fails a build or a release.
+#
+# Still out: tests/, conftest.py, benchmarks/ and macros/ — dev-only
 # helpers whose failure never reaches a user, and `build/`, `_stage/`, `dist/`
 # and `site/`, which are stale generated copies of the source that must never be
-# scanned at all. (All four dev trees were swept by hand when this widened and
+# scanned at all. (These dev trees were swept by hand when this widened and
 # were clean; none of them is load-bearing enough to gate the suite on.)
 _SHIPPED_SCRIPTS = ("make_pyz.py", "launcher.py", "pyz_main.py")
-_SHIPPED_DIRS = ("packaging",)
+_SHIPPED_DIRS = ("packaging", "scripts")
 
 
 def _policy_paths() -> "list[Path]":
@@ -876,6 +879,9 @@ def test_the_sweep_covers_the_build_and_entry_scripts():
         assert name in scanned, f"{name} dropped out of the encoding sweep"
     assert {"launch_abax.py", "launch_worker.py"} <= scanned, (
         "packaging/ launchers dropped out of the encoding sweep"
+    )
+    assert {"bench_gate.py", "coverage_ratchet.py"} <= scanned, (
+        "scripts/ dropped out of the encoding sweep"
     )
 
 
