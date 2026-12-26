@@ -19,8 +19,8 @@ just check            # lint + test + build the zipapp + smoke it
 
 Without `just`, every recipe is one line in the [justfile](justfile).
 
-`just lint` checks `abax/` only. Before opening a pull request, run
-`ruff check .` so `tests/` and `scripts/` are covered too.
+`just lint` checks the whole repository, `tests/` and `scripts/`
+included. It is the same as `ruff check .`.
 
 The suite runs headless and needs no display, but Qt has to be told:
 

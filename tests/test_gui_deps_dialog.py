@@ -64,7 +64,10 @@ def test_thin_preset_selects_only_light_features(win):
 def test_all_preset_checks_everything(win):
     dlg = _dlg(win)
     dlg._apply_preset("all")
-    assert set(dlg.selected()) == set(autodeps.FEATURE_INFO)
+    # A feature with no release for the running Python is not offered.
+    offered = {key for key in autodeps.FEATURE_INFO
+               if autodeps.newest_python(key) is None}
+    assert set(dlg.selected()) == offered
 
 
 def test_install_marks_prompted_and_installs(win, no_pip):

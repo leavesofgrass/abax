@@ -54,7 +54,7 @@ import pytest
 # With that fixed, those six pass on a hosted runner and the gate has nothing
 # left to gate. abax's Windows confinement guarantee — confined code may write its
 # scratch dir, and may not write beside it or open a socket — is now verified on
-# every push by ci.yml's ``check`` matrix on its four windows-latest cells.
+# every push by ci.yml's ``check`` matrix on its five windows-latest cells.
 #
 # If you are about to re-introduce a skip here: that is what the last one did,
 # and it cost months of unverified security behaviour. Reproduce first.

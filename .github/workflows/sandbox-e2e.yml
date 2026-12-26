@@ -2,7 +2,7 @@ name: sandbox e2e (hunt)
 
 # Repeat-runs the Windows AppContainer confinement tier on a hosted runner, to
 # hunt an INTERMITTENT failure. Not a gate — ci.yml's `check` matrix already runs
-# this tier on all four windows-latest cells on every push.
+# this tier on all five windows-latest cells on every push.
 #
 # History, because it explains why this file still exists. It began as a probe of
 # a standing claim: that a hosted Windows runner could not launch an
