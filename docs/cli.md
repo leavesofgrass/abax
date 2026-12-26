@@ -336,6 +336,13 @@ Optional dependencies present: 29/29
 (The denominator is the size of the full-fat set, which is platform-dependent: 29
 on Windows, 28 elsewhere, where the `pywinpty` ConPTY backend isn't needed.)
 
+A package with no release for your Python is skipped, and a line says why. On
+Python 3.15 that line is:
+
+```
+Needs Python 3.14 or older: pymc
+```
+
 On first GUI launch abax offers these through a feature chooser — **nothing is
 installed unless you choose it** (see
 [configuration.md](configuration.md#auto-install)); `abax deps` installs the whole
