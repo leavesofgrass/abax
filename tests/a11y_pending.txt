@@ -1,0 +1,44 @@
+# Files under abax/gui whose controls are not all named yet, one per line.
+# Finish a file, delete its line. The list must be empty before the release.
+calc/calculator_panel.py
+# image_faceplate.py cannot be built in a test; it has a name, no description.
+calc/image_faceplate.py
+calc/ti_faceplate.py
+chart_overlay.py
+command_palette.py
+console/pyconsole.py
+dialogs/border_dialog.py
+dialogs/budget_dialog.py
+dialogs/business_chart_dialog.py
+dialogs/clipboard_dialog.py
+dialogs/condformat_dialog.py
+dialogs/convert_dialog.py
+dialogs/dataframe_dialog.py
+dialogs/deptrace_dialog.py
+dialogs/describe_dialog.py
+dialogs/equation_dialog.py
+dialogs/filemanager_dialog.py
+dialogs/filter_dialog.py
+dialogs/graph_dialog.py
+dialogs/hex_dialog.py
+dialogs/macro_manager_dialog.py
+dialogs/name_manager_dialog.py
+dialogs/pivot_sidebar.py
+dialogs/pm_scenario_dialog.py
+dialogs/preferences_dialog.py
+dialogs/profile_dialog.py
+dialogs/sort_dialog.py
+dialogs/sql_dialog.py
+dialogs/stats_dialog.py
+dialogs/theme_dialog.py
+dialogs/undo_history_dialog.py
+dialogs/whatif_dialog.py
+pm/calendar_view.py
+pm/card_view.py
+pm/dashboard.py
+pm/gantt_view.py
+pm/okr_view.py
+pm/resource_view.py
+pm/roadmap_view.py
+pm/timeline_view.py
+pm/view_host.py

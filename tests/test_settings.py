@@ -19,11 +19,14 @@ import pytest
 import abax
 import abax._runtime as rt
 from abax.settings import (
+    ANNOUNCE_LEVELS,
     SCHEMA_VERSION,
+    VIM_START_MODES,
     Settings,
     _migrate_settings,
     load_settings,
     save_settings,
+    startup_theme,
 )
 
 _SRC = Path(abax.__file__).parent / "settings.py"
@@ -104,6 +107,8 @@ def test_defaults_are_the_safe_baseline():
     assert s.calc_iterative is False       # circular refs surface as #CIRC!
     assert s.windowed_store_capacity == 0  # AUTO
     assert s.chart_backend == "auto"
+    assert s.vim_start_mode == "insert"    # typing edits until Escape is pressed
+    assert s.announce_level == "all"
     assert s.schema_version == SCHEMA_VERSION
 
 
@@ -317,6 +322,44 @@ def test_v9_obsidian_theme_is_renamed_in_both_front_ends():
     # Only that one name is remapped.
     kept = _migrate_settings({"schema_version": 9, "theme": "nord", "tui_theme": "light"})
     assert kept["theme"] == "nord" and kept["tui_theme"] == "light"
+
+
+def test_the_release_lands_in_one_schema_step():
+    # Every 0.1.21 field arrives together, so a second bump is a mistake.
+    assert SCHEMA_VERSION == 11
+    assert {"vim_start_mode", "announce_level"} <= set(_fields(Settings))
+    assert VIM_START_MODES[0] == Settings().vim_start_mode
+    assert ANNOUNCE_LEVELS[0] == Settings().announce_level
+
+
+@pytest.mark.parametrize("vim", [True, False])
+def test_v10_users_keep_their_vim_choice_and_start_in_insert(
+        stdlib_settings, tmp_path, vim):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"schema_version": 10, "vim_mode": vim,
+                                "theme": "nord", "high_contrast": True}),
+                    encoding="utf-8")
+    for loader in (load_settings, stdlib_settings.load_settings):
+        loaded = loader(path)
+        assert loaded.schema_version == 11
+        assert loaded.vim_mode is vim
+        assert loaded.vim_start_mode == "insert"
+        assert loaded.announce_level == "all"
+        # The high-contrast choice is kept, and so is the theme under it.
+        assert loaded.high_contrast is True and loaded.theme == "nord"
+
+
+@pytest.mark.parametrize("on, expected", [(False, "nord"), (True, "high_contrast")])
+def test_high_contrast_picks_the_startup_theme_without_losing_the_other(on, expected):
+    s = Settings(theme="nord", high_contrast=on)
+    assert startup_theme(s) == expected
+    assert s.theme == "nord"               # still there when it is turned off
+
+
+def test_startup_theme_is_a_theme_the_gui_has():
+    from abax.gui.theming import PRESETS
+
+    assert startup_theme(Settings(high_contrast=True)) in PRESETS
 
 
 def test_migration_only_runs_steps_newer_than_the_file(tmp_path):

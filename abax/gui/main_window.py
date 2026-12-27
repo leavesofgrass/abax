@@ -21,6 +21,7 @@ from ._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
+from .announce import ECHO, Kind, announcer_for
 from .mixin_document import DocumentMixin
 from .mixin_io import DocumentIOMixin
 from .mixin_navigation import NavigationMixin
@@ -1127,8 +1128,9 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
             msg = "froze panes at cursor"
         self._set_status(msg)
 
-    def _set_status(self, msg: str) -> None:
-        self.statusBar().showMessage(msg)
+    def _set_status(self, msg: str, kind: Kind = ECHO) -> None:
+        """Show ``msg`` in the status bar; ``kind`` says whether it is spoken."""
+        announcer_for(self).say(msg, kind)
 
     def _update_arg_hint(self, *_) -> None:
         """Floating tooltip showing the signature + current argument."""
