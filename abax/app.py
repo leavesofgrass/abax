@@ -27,6 +27,8 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="macro file or directory to load (repeatable); adds UDFs and macros",
     )
+    p.add_argument("--json", action="store_true",
+                   help="print JSON instead of text, for commands that support it")
     sub = p.add_subparsers(dest="command")
 
     pg = sub.add_parser("gui", help="launch the Qt GUI")
@@ -115,12 +117,18 @@ def _build_parser() -> argparse.ArgumentParser:
     pta.add_argument("--project", metavar="NAME",
                      help="restrict the listing to one project (default: every project)")
 
+    # No arguments declared, not even --help: main() hands them all to
+    # abax.cli_chart, which has its own parser.
+    sub.add_parser("chart", add_help=False,
+                   help="describe a workbook's charts in words")
+
     return p
 
 
 _SUBCOMMANDS = frozenset(
     {"gui", "tui", "view", "convert", "get", "macro", "deps", "doctor", "notebook",
-     "fetch", "sql", "diff", "pipe", "report", "profile", "schedule", "tasks"})
+     "fetch", "sql", "diff", "pipe", "report", "profile", "schedule", "tasks",
+     "chart"})
 
 
 def _normalize_argv(argv: list[str]) -> list[str]:
@@ -144,7 +152,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     argv = _normalize_argv(argv)
     parser = _build_parser()
-    args = parser.parse_args(argv)
+    args, extra = parser.parse_known_args(argv)
+    if extra and args.command != "chart":
+        parser.error(f"unrecognized arguments: {' '.join(extra)}")
 
     # --- fast paths (no heavy imports) ---
     if args.version:
@@ -202,6 +212,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_schedule(args)
     if cmd == "tasks":
         return _cmd_tasks(args)
+    if cmd == "chart":
+        return _cmd_chart(extra, args.json)
 
     # No subcommand: prefer GUI, fall back to TUI, then help.
     from . import _runtime as rt
@@ -216,6 +228,22 @@ def main(argv: list[str] | None = None) -> int:
         return run_tui(None, registry)
     parser.print_help()
     return 0
+
+
+def _cmd_chart(argv: list[str], json_output: bool) -> int:
+    """``abax chart ...``: hand the arguments, unparsed, to ``cli_chart.run``.
+
+    Exit code 3 means this build has no chart command, like the other
+    missing-component exits; anything else comes from ``run``.
+    """
+    try:
+        from .cli_chart import run
+    except ModuleNotFoundError as exc:
+        if exc.name != f"{__package__}.cli_chart":
+            raise  # the module is there, but something it needs is not
+        print("Not available yet: abax chart", file=sys.stderr)
+        return 3
+    return run(argv, json_output=json_output)
 
 
 def _cmd_diff(old: str, new: str) -> int:
