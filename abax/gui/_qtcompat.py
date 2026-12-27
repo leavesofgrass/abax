@@ -43,12 +43,15 @@ try:
     from PySide6.QtCore import Signal as pyqtSignal  # type: ignore
     from PySide6.QtGui import (
         QAction,
+        QActionGroup,
         QBrush,
         QColor,
         QDrag,
+        QFocusEvent,
         QFont,
         QFontDatabase,
         QFontMetricsF,
+        QGuiApplication,
         QIcon,
         QImage,
         QKeyEvent,
@@ -61,6 +64,7 @@ try:
         QPdfWriter,
         QPen,
         QPixmap,
+        QShortcut,
         QTextDocument,
     )
     from PySide6.QtPrintSupport import QPrintDialog, QPrinter
@@ -78,9 +82,11 @@ try:
         QDoubleSpinBox,
         QFileDialog,
         QFormLayout,
+        QFrame,
         QGridLayout,
         QGroupBox,
         QHBoxLayout,
+        QHeaderView,
         QInputDialog,
         QLabel,
         QLineEdit,
@@ -94,6 +100,7 @@ try:
         QPushButton,
         QRadioButton,
         QScrollArea,
+        QSizePolicy,
         QSpinBox,
         QSplitter,
         QStatusBar,
@@ -104,6 +111,7 @@ try:
         QTableWidgetItem,
         QTableWidgetSelectionRange,
         QTabWidget,
+        QToolButton,
         QToolTip,
         QVBoxLayout,
         QWidget,
@@ -133,12 +141,15 @@ except ImportError:  # pragma: no cover - depends on which binding is installed
     )
     from PyQt6.QtGui import (
         QAction,
+        QActionGroup,
         QBrush,
         QColor,
         QDrag,
+        QFocusEvent,
         QFont,
         QFontDatabase,
         QFontMetricsF,
+        QGuiApplication,
         QIcon,
         QImage,
         QKeyEvent,
@@ -151,6 +162,7 @@ except ImportError:  # pragma: no cover - depends on which binding is installed
         QPdfWriter,
         QPen,
         QPixmap,
+        QShortcut,
         QTextDocument,
     )
     from PyQt6.QtPrintSupport import QPrintDialog, QPrinter
@@ -168,9 +180,11 @@ except ImportError:  # pragma: no cover - depends on which binding is installed
         QDoubleSpinBox,
         QFileDialog,
         QFormLayout,
+        QFrame,
         QGridLayout,
         QGroupBox,
         QHBoxLayout,
+        QHeaderView,
         QInputDialog,
         QLabel,
         QLineEdit,
@@ -184,6 +198,7 @@ except ImportError:  # pragma: no cover - depends on which binding is installed
         QPushButton,
         QRadioButton,
         QScrollArea,
+        QSizePolicy,
         QSpinBox,
         QSplitter,
         QStatusBar,
@@ -194,6 +209,7 @@ except ImportError:  # pragma: no cover - depends on which binding is installed
         QTableWidgetItem,
         QTableWidgetSelectionRange,
         QTabWidget,
+        QToolButton,
         QToolTip,
         QVBoxLayout,
         QWidget,
@@ -250,9 +266,55 @@ except Exception:  # noqa: BLE001
     QAccessible = None  # type: ignore
     QAccessibleEvent = None  # type: ignore
 
+# QAccessibleAnnouncementEvent (Qt 6.8 and later) asks a screen reader to speak
+# a message that is not the focused control. PyQt6 binds no accessibility
+# classes, so there it is None and post_announcement() quietly returns False.
+try:
+    if BINDING == "PySide6":
+        from PySide6.QtGui import QAccessibleAnnouncementEvent
+    else:
+        from PyQt6.QtGui import QAccessibleAnnouncementEvent
+except Exception:  # noqa: BLE001
+    QAccessibleAnnouncementEvent = None  # type: ignore
+
+#: Whether this binding can ask a screen reader to speak a message.
+ANNOUNCE_SUPPORTED: bool = (
+    QAccessibleAnnouncementEvent is not None
+    and hasattr(QAccessible, "AnnouncementPoliteness"))
+
+
+def post_announcement(obj, text: str, assertive: bool = False) -> bool:
+    """Ask assistive technology to speak ``text`` on behalf of ``obj``.
+
+    ``assertive`` interrupts current speech; otherwise the message waits its
+    turn. Returns True when the request was handed to Qt, which does not prove
+    a screen reader was listening. Returns False, and never raises, when the
+    binding cannot do it, ``obj`` is None or already deleted, or there are no
+    words to speak.
+
+    GUI code goes through ``abax.gui.announce``, which decides what is worth
+    speaking; this function is only the binding-specific last step.
+    """
+    if QAccessible is None or QAccessibleAnnouncementEvent is None:
+        return False
+    if obj is None or not text.strip():
+        return False
+    try:
+        level = QAccessible.AnnouncementPoliteness
+        event = QAccessibleAnnouncementEvent(obj, text)
+        event.setPoliteness(level.Assertive if assertive else level.Polite)
+        QAccessible.updateAccessibility(event)
+    except Exception:  # noqa: BLE001 — speech must never break the action it reports
+        return False
+    return True
+
+
 __all__ = [
     "BINDING",
+    "ANNOUNCE_SUPPORTED",
+    "post_announcement",
     "QAccessible",
+    "QAccessibleAnnouncementEvent",
     "QAccessibleEvent",
     "QSvgWidget",
     "QSvgRenderer",
@@ -277,12 +339,15 @@ __all__ = [
     "QTimer",
     "pyqtSignal",
     "QAction",
+    "QActionGroup",
     "QBrush",
     "QColor",
     "QDrag",
+    "QFocusEvent",
     "QFont",
     "QFontDatabase",
     "QFontMetricsF",
+    "QGuiApplication",
     "QIcon",
     "QImage",
     "QKeyEvent",
@@ -297,6 +362,7 @@ __all__ = [
     "QPixmap",
     "QPrintDialog",
     "QPrinter",
+    "QShortcut",
     "QTextDocument",
     "QAbstractItemDelegate",
     "QAbstractItemView",
@@ -312,9 +378,11 @@ __all__ = [
     "QDoubleSpinBox",
     "QFileDialog",
     "QFormLayout",
+    "QFrame",
     "QGridLayout",
     "QGroupBox",
     "QHBoxLayout",
+    "QHeaderView",
     "QInputDialog",
     "QLabel",
     "QLineEdit",
@@ -328,6 +396,7 @@ __all__ = [
     "QPushButton",
     "QRadioButton",
     "QScrollArea",
+    "QSizePolicy",
     "QSpinBox",
     "QSplitter",
     "QStatusBar",
@@ -338,6 +407,7 @@ __all__ = [
     "QTableWidgetItem",
     "QTableWidgetSelectionRange",
     "QTabWidget",
+    "QToolButton",
     "QToolTip",
     "QVBoxLayout",
     "QWidget",
