@@ -32,6 +32,11 @@ class Document:
         # rehydrating every cell into RAM. ``None`` (the default for direct
         # constructions) means no policy: restores stay on plain stores.
         self.windowed_capacity = windowed_capacity
+        # Plain sentences about anything the last open or save could not
+        # carry over, for the front-end to show. A loader or saver adds one by
+        # putting it in a list named ``io_warnings`` on the workbook it returns
+        # or was given, so core and engine backends need no import from here.
+        self.warnings: list[str] = _io_warnings(self.workbook)
 
     @property
     def title(self) -> str:
@@ -160,10 +165,16 @@ class Document:
         return cls(wb, path, windowed_capacity=windowed_capacity)
 
     def save(self, path: str | Path | None = None) -> None:
+        """Write the workbook, by extension, and make ``path`` the current one.
+
+        On success ``warnings`` holds this save's notes only; a failed save
+        leaves the list as it was.
+        """
         target = Path(path) if path else self.path
         if target is None:
             raise ValueError("no path to save to")
         ext = target.suffix.lower()
+        self.workbook.io_warnings = []  # so notes from the load are not repeated
         if ext in (".json", ".abax"):
             self.workbook.save_json(target)
         elif ext == ".csv":
@@ -204,9 +215,14 @@ class Document:
             raise ValueError(f"unsupported file type: {ext!r}")
         self.path = target
         self.dirty = False
+        self.warnings = _io_warnings(self.workbook)
 
     def mark_dirty(self) -> None:
         self.dirty = True
+
+
+def _io_warnings(workbook: Workbook) -> list[str]:
+    return list(getattr(workbook, "io_warnings", ()))
 
 
 def _single(sheet) -> Workbook:
