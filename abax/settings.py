@@ -10,7 +10,12 @@ from pathlib import Path
 
 from ._runtime import _HAS_MSGSPEC, read_text_utf8, write_text_utf8
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
+
+# Accepted values, the default first. A value outside the list (from a newer
+# abax, or a hand edit) behaves as the default.
+VIM_START_MODES = ("insert", "normal")
+ANNOUNCE_LEVELS = ("all", "errors", "none")
 
 
 def _migrate_settings(data: dict) -> dict:
@@ -72,7 +77,24 @@ def _migrate_settings(data: dict) -> dict:
             if data.get(_k) == "obsidian":
                 data[_k] = "galaxy"
         data["schema_version"] = 10
+    if v < 11:
+        # v10 -> v11: new 'vim_start_mode' (the grid mode at launch) and
+        # 'announce_level' (how much is spoken through the screen reader).
+        # Additive. 'vim_mode' keeps its value but no longer means "letters are
+        # commands from the first key": everyone, vim users included, starts in
+        # Insert, which is the default. 'high_contrast' is kept as it is;
+        # startup_theme() says what it means at launch.
+        data["schema_version"] = 11
     return data
+
+
+def startup_theme(settings) -> str:
+    """The theme name to launch with.
+
+    ``high_contrast`` wins over ``theme`` and leaves it alone, so turning the
+    setting off brings the user's own theme back.
+    """
+    return "high_contrast" if settings.high_contrast else settings.theme
 
 
 if _HAS_MSGSPEC:
@@ -135,6 +157,13 @@ if _HAS_MSGSPEC:
         # built-in renderer; "matplotlib" = matplotlib, falling back to SVG
         # (with a status hint) when it is not installed.
         chart_backend: str = "auto"
+        # The grid mode at launch when vim_mode is on; see VIM_START_MODES.
+        # "insert" = typing edits the cell until Escape; "normal" = letters are
+        # vim commands until i.
+        vim_start_mode: str = "insert"
+        # How much is announced through the screen reader; see ANNOUNCE_LEVELS.
+        # "all" = everything; "errors" = errors and mode changes; "none" = nothing.
+        announce_level: str = "all"
         schema_version: int = SCHEMA_VERSION
 
     _encoder = msgspec.json.Encoder()
@@ -220,8 +249,10 @@ else:
         # A memory/latency trade-off that matters for very large *data* imports
         # (lots of literal cells). See docs/configuration.md.
         windowed_store_capacity: int = 0
-        # See the msgspec branch above for the meaning of chart_backend.
+        # See the msgspec branch above for the meaning of the next three.
         chart_backend: str = "auto"
+        vim_start_mode: str = "insert"
+        announce_level: str = "all"
         schema_version: int = SCHEMA_VERSION
 
     # settings.json is UTF-8, always — never the platform locale. The two back
