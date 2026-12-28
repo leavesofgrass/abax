@@ -4,8 +4,8 @@ Two contracts are under test. The **registry** must describe every optional
 package honestly: a real import name (a pip distribution name where an import
 name belongs is the classic bug, so the flags are cross-checked against the
 independently maintained :mod:`abax.autodeps` table), plus a fallback sentence
-for the degraded path. The **report** must render that registry in a fixed,
-aligned shape, must survive a probe that blows up (pandoc, PTY, autodeps are
+for the degraded path. The **report** must render that registry in a fixed
+shape, status word first, must survive a probe that blows up (pandoc, PTY, autodeps are
 all consulted defensively), and — being a fast path — must never install
 anything or touch a directory other than ``abax._runtime``'s.
 
@@ -26,8 +26,7 @@ import pytest
 from abax import autodeps, diagnostics
 
 # A deterministic stand-in for OPTIONAL_DEPENDENCIES: one present entry, one
-# absent, names of deliberately different length (8 vs 22) so the column
-# alignment is observable.
+# absent.
 _FAKE_REGISTRY = {
     "shortdep": {
         "available": True,
@@ -54,13 +53,18 @@ def _pin(monkeypatch, *, registry=_FAKE_REGISTRY, pandoc=True, pty=True):
 
 
 def _rows(text):
-    """The dependency lines of a report (``  [OK ] name  status``)."""
-    return [ln for ln in text.splitlines() if ln.startswith("  [")]
+    """The dependency lines of a report (``  ok: name``, ``  missing: name``)."""
+    return [ln for ln in text.splitlines() if ln.startswith(("  ok: ", "  missing: "))]
+
+
+def _name(row):
+    """The row without its status word."""
+    return row.split(": ", 1)[1]
 
 
 def _row(text, name):
-    """The single dependency row for *name* (the name field starts at col 8)."""
-    hits = [ln for ln in _rows(text) if ln[8:].startswith(name)]
+    """The single dependency row for *name*."""
+    hits = [ln for ln in _rows(text) if _name(ln).startswith(name)]
     assert len(hits) == 1, f"expected exactly one {name!r} row, got {hits!r}"
     return hits[0]
 
@@ -172,26 +176,24 @@ def test_qt_flag_is_pinned_where_the_autodeps_cross_check_stops():
 # --- rendering --------------------------------------------------------------
 
 def test_renders_available_and_missing_rows(monkeypatch):
-    """Present deps get ``[OK ]``; absent ones get ``[-- ]`` plus the fallback."""
+    """Present deps say ``ok``; absent ones say ``missing`` plus the fallback."""
     _pin(monkeypatch)
     rows = _rows(diagnostics.format_deps())
 
-    assert rows[0] == "  [OK ] shortdep                available"
-    assert rows[1] == ("  [-- ] a-much-longer-dep-name  missing  "
-                       "(fallback: pure-Python slow path)")
+    assert rows[0] == "  ok: shortdep"
+    assert rows[1] == "  missing: a-much-longer-dep-name, fallback: pure-Python slow path"
     # An available dep never advertises the fallback it isn't using.
     assert "a fallback nobody should be shown" not in "\n".join(rows)
 
 
-def test_status_column_is_aligned(monkeypatch):
-    """Names are padded to the widest one, so every status starts in one column."""
+def test_status_word_comes_first_on_every_row(monkeypatch):
+    """The fact is heard before the name, and the first line counts them."""
     _pin(monkeypatch, pandoc=True, pty=False)
-    rows = _rows(diagnostics.format_deps())
+    text = diagnostics.format_deps()
 
-    assert len(rows) == 4        # 2 fake deps + pandoc + PTY
-    starts = {ln.index("available") if "available" in ln else ln.index("missing")
-              for ln in rows}
-    assert len(starts) == 1, rows
+    assert [ln.split(":")[0].strip() for ln in _rows(text)] == [
+        "ok", "missing", "ok", "missing"]        # 2 fake deps + pandoc + PTY
+    assert "2 ok, 2 missing" in text.splitlines()[0]
 
 
 def test_header_reports_the_running_python(monkeypatch):
@@ -211,13 +213,13 @@ def test_lists_every_dependency_once_in_registry_order():
     assert len(rows) == len(diagnostics.OPTIONAL_DEPENDENCIES) + 2
     positions = []
     for name in diagnostics.OPTIONAL_DEPENDENCIES:
-        hits = [i for i, ln in enumerate(rows) if ln[8:].startswith(name)]
+        hits = [i for i, ln in enumerate(rows) if _name(ln).startswith(name)]
         assert len(hits) == 1, name
         positions.append(hits[0])
     assert positions == sorted(positions), "registry order not preserved"
     # The two non-pip probes are appended after the package matrix.
-    assert rows[-2][8:].startswith("pandoc")
-    assert rows[-1][8:].startswith("PTY (pyte)")
+    assert _name(rows[-2]).startswith("pandoc")
+    assert _name(rows[-1]).startswith("PTY (pyte)")
 
 
 # --- external probes --------------------------------------------------------
@@ -229,11 +231,9 @@ def test_pandoc_row_tracks_detection(monkeypatch, present):
     row = _row(diagnostics.format_deps(), "pandoc")
 
     if present:
-        assert row.endswith("available")
-        assert "[OK ]" in row
+        assert row == "  ok: pandoc"
     else:
-        assert "[-- ]" in row
-        assert row.endswith("missing  (fallback: built-in subset MathML)")
+        assert row == "  missing: pandoc, fallback: built-in subset MathML"
 
 
 def test_pandoc_probe_failure_reads_as_missing(monkeypatch):
@@ -241,7 +241,7 @@ def test_pandoc_probe_failure_reads_as_missing(monkeypatch):
     _pin(monkeypatch, pandoc=_boom)
     text = diagnostics.format_deps()
 
-    assert "[-- ] pandoc" in text
+    assert "missing: pandoc" in text
     assert "built-in subset MathML" in text
     assert _row(text, "PTY (pyte)")        # later sections still rendered
 
@@ -252,11 +252,11 @@ def test_pty_row_tracks_detection(monkeypatch, present):
     _pin(monkeypatch, pty=present)
     row = _row(diagnostics.format_deps(), "PTY (pyte)")
 
-    assert row.endswith("(true terminal)")
+    assert "true terminal" in row
     if present:
-        assert "[OK ]" in row
+        assert row.startswith("  ok: ")
     else:
-        assert "[-- ]" in row
+        assert row.startswith("  missing: ")
         assert "fallback: line-oriented terminal" in row
 
 
@@ -265,7 +265,7 @@ def test_pty_probe_failure_reads_as_missing(monkeypatch):
     _pin(monkeypatch, pty=_boom)
     row = _row(diagnostics.format_deps(), "PTY (pyte)")
 
-    assert "[-- ]" in row
+    assert row.startswith("  missing: ")
     assert "line-oriented terminal" in row
 
 

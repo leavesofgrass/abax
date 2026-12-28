@@ -13,10 +13,21 @@ import sys
 from . import __version__
 
 
+def _add_json_flag(sub: argparse.ArgumentParser) -> None:
+    """Accept ``--json`` after the command too.
+
+    A subparser's defaults overwrite the top parser's results, so an ordinary
+    ``False`` default here would undo ``abax --json view``. SUPPRESS leaves the
+    top value alone unless the flag is given.
+    """
+    sub.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                     help="print JSON instead of text")
+
+
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="abax",
-        description="abax — a keyboard-first statistics and data-science workstation.",
+        description="abax: a keyboard-first statistics and data-science workstation.",
     )
     p.add_argument("--version", action="store_true", help="print version and exit")
     p.add_argument("--deps", action="store_true", help="print optional-dependency status and exit")
@@ -45,6 +56,7 @@ def _build_parser() -> argparse.ArgumentParser:
     pv = sub.add_parser("view", help="print a spreadsheet as a table")
     pv.add_argument("file", help="spreadsheet to open (.csv/.xlsx/.json)")
     pv.add_argument("--sheet", help="sheet name (default: active)")
+    _add_json_flag(pv)
 
     pc = sub.add_parser("convert", help="convert between formats by extension")
     pc.add_argument("src")
@@ -66,7 +78,8 @@ def _build_parser() -> argparse.ArgumentParser:
     mr.add_argument("-o", "--output", help="save path (default: overwrite the input file)")
     mr.add_argument("--at", metavar="A1", help="anchor cell for relative macros (e.g. C5)")
 
-    sub.add_parser("doctor", help="print an environment / health diagnostic report")
+    pdoc = sub.add_parser("doctor", help="print an environment / health diagnostic report")
+    _add_json_flag(pdoc)
 
     pn = sub.add_parser("notebook", help="run a Jupyter notebook headlessly")
     nsub = pn.add_subparsers(dest="notebook_cmd")
@@ -76,7 +89,7 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="write the executed notebook here (default: overwrite in place)")
 
     pf = sub.add_parser("fetch", help="download a data URL and print it as a table")
-    pf.add_argument("url", help="http(s) URL of a CSV/JSON/Excel/… data file or web page")
+    pf.add_argument("url", help="http(s) URL of a CSV, JSON, Excel or other data file or web page")
     pf.add_argument("--sheet", help="sheet to print (default: the first)")
 
     ps = sub.add_parser("sql", help="run a read-only SQL query against a SQLite database")
@@ -86,20 +99,21 @@ def _build_parser() -> argparse.ArgumentParser:
     pd = sub.add_parser("diff", help="show cell-level differences between two workbooks")
     pd.add_argument("old", help="the older / left .abax or .json workbook")
     pd.add_argument("new", help="the newer / right .abax or .json workbook")
+    _add_json_flag(pd)
 
     pp = sub.add_parser("pipe", help="stream stdin into a workbook range and save")
     pp.add_argument("target", help="anchor cell / range, e.g. Sheet1!A1 or B2")
-    pp.add_argument("file", help="workbook to write into (.abax/.json/.csv/…)")
+    pp.add_argument("file", help="workbook to write into (.abax/.json/.csv and more)")
     pp.add_argument("--tsv", action="store_true", help="force tab-separated columns")
     pp.add_argument("--csv", action="store_true", help="force comma-separated columns")
 
     prp = sub.add_parser("report", help="export a PM report (HTML or Markdown) for a workbook")
-    prp.add_argument("file", help="workbook with project definitions (.abax/.json/.xlsx/…)")
+    prp.add_argument("file", help="workbook with project definitions (.abax/.json/.xlsx and more)")
     prp.add_argument("-o", "--output", default="report.html", metavar="FILE",
                      help="output path; use .md for Markdown (default: report.html)")
 
     pr = sub.add_parser("profile", help="report the slowest formula cells in a workbook")
-    pr.add_argument("file", help="workbook to profile (.abax/.json/.xlsx/…)")
+    pr.add_argument("file", help="workbook to profile (.abax/.json/.xlsx and more)")
     pr.add_argument("--sheet", help="restrict to one sheet (default: every sheet)")
     pr.add_argument("--repeat", type=int, default=1, metavar="N",
                     help="average N timing passes for a steadier estimate (default: 1)")
@@ -113,7 +127,7 @@ def _build_parser() -> argparse.ArgumentParser:
                           "and save the workbook (existing dates are never touched)")
 
     pta = sub.add_parser("tasks", help="list and validate each project's tasks in a workbook")
-    pta.add_argument("file", help="workbook with project definitions (.abax/.json/.xlsx/…)")
+    pta.add_argument("file", help="workbook with project definitions (.abax/.json/.xlsx and more)")
     pta.add_argument("--project", metavar="NAME",
                      help="restrict the listing to one project (default: every project)")
 
@@ -181,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "tui":
         return _cmd_tui(args, registry)
     if cmd == "view":
-        return _cmd_view(args.file, args.sheet)
+        return _cmd_view(args.file, args.sheet, args.json)
     if cmd == "convert":
         return _cmd_convert(args.src, args.dst, args.values)
     if cmd == "get":
@@ -193,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "doctor":
         from .doctor import run_doctor
 
-        return run_doctor()
+        return run_doctor(json_output=args.json)
     if cmd == "notebook":
         return _cmd_notebook(args)
     if cmd == "fetch":
@@ -201,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     if cmd == "sql":
         return _cmd_sql(args)
     if cmd == "diff":
-        return _cmd_diff(args.old, args.new)
+        return _cmd_diff(args.old, args.new, args.json)
     if cmd == "pipe":
         return _cmd_pipe(args)
     if cmd == "report":
@@ -230,6 +244,42 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _error(message: str) -> None:
+    """One plain line on stderr, whatever line breaks ``message`` holds."""
+    print("Error: " + " ".join(message.split()), file=sys.stderr)
+
+
+def _file_error(verb: str, path: str, exc: BaseException) -> None:
+    """Say in one line why ``path`` could not be read. ``verb`` completes
+    "cannot ..." when the reason is not one of the common ones."""
+    from pathlib import Path
+
+    p = Path(path)
+    if isinstance(exc, OSError) and p.is_dir():
+        _error(f"this is a folder: {path}")
+    elif isinstance(exc, FileNotFoundError) and not p.exists():
+        _error(f"file not found: {path}")
+    elif isinstance(exc, PermissionError) and verb == "open":
+        _error(f"no permission to read: {path}")
+    else:
+        _error(f"cannot {verb} {path}: {_reason(exc)}")
+
+
+def _reason(exc: BaseException) -> str:
+    return getattr(exc, "strerror", None) or str(exc) or type(exc).__name__
+
+
+def _open(path: str):
+    """The document at ``path``, or ``None`` after printing why not."""
+    from .engine.document import Document
+
+    try:
+        return Document.open(path)
+    except Exception as exc:  # noqa: BLE001 — loaders raise many kinds
+        _file_error("open", path, exc)
+        return None
+
+
 def _cmd_chart(argv: list[str], json_output: bool) -> int:
     """``abax chart ...``: hand the arguments, unparsed, to ``cli_chart.run``.
 
@@ -246,37 +296,46 @@ def _cmd_chart(argv: list[str], json_output: bool) -> int:
     return run(argv, json_output=json_output)
 
 
-def _cmd_diff(old: str, new: str) -> int:
+def _cmd_diff(old: str, new: str, json_output: bool = False) -> int:
     """``abax diff OLD NEW`` — a cell-level workbook diff, ``diff(1)``-style exit
     codes: 0 = identical, 1 = differences found, 2 = error."""
-    from .core.abaxdiff import DiffError, diff_files, render_text
+    from ._cli_output import use_color
+    from .core.abaxdiff import DiffError, diff_files, render_text, to_dict
 
     try:
         d = diff_files(old, new)
     except DiffError as exc:
-        print(f"diff: {exc}", file=sys.stderr)
+        if exc.path is not None and isinstance(exc.__cause__, OSError):
+            _file_error("open", exc.path, exc.__cause__)
+        else:
+            _error(str(exc))
         return 2
-    if d.is_empty:
+    if json_output:
+        _print_json(to_dict(d))
+    elif d.is_empty:
         print("no differences")
-        return 0
-    print(render_text(d, color=sys.stdout.isatty()))
-    return 1
+    else:
+        print(render_text(d, color=use_color(sys.stdout)))
+    return 0 if d.is_empty else 1
+
+
+def _print_json(data) -> None:
+    import json
+
+    print(json.dumps(data, indent=2))
 
 
 def _cmd_pipe(args) -> int:
     """``abax pipe TARGET FILE`` — stream stdin into a workbook range and save."""
     from .core.pipe import PipeError, apply_stream, parse_target
-    from .engine.document import Document
 
     try:
         sheet_name, _r, _c = parse_target(args.target)
     except PipeError as exc:
-        print(f"pipe: {exc}", file=sys.stderr)
+        _error(str(exc))
         return 2
-    try:
-        doc = Document.open(args.file)
-    except Exception as exc:  # noqa: BLE001
-        print(f"pipe: cannot open {args.file}: {exc}", file=sys.stderr)
+    doc = _open(args.file)
+    if doc is None:
         return 2
     wb = doc.workbook
     sheet = (wb.get_sheet(sheet_name) or wb.sheet) if sheet_name else wb.sheet
@@ -286,7 +345,7 @@ def _cmd_pipe(args) -> int:
     try:
         doc.save()
     except Exception as exc:  # noqa: BLE001
-        print(f"pipe: cannot save {args.file}: {exc}", file=sys.stderr)
+        _error(f"cannot save {args.file}: {_reason(exc)}")
         return 2
     print(f"wrote {cells} cell(s) across {rows} row(s) at {args.target}")
     return 0
@@ -297,12 +356,9 @@ def _cmd_report(args) -> int:
     from datetime import date
 
     from .core.pm.taskmodel import parse_tasks
-    from .engine.document import Document
 
-    try:
-        doc = Document.open(args.file)
-    except Exception as exc:  # noqa: BLE001
-        print(f"report: cannot open {args.file}: {exc}", file=sys.stderr)
+    doc = _open(args.file)
+    if doc is None:
         return 2
     wb = doc.workbook
     projects = []
@@ -323,7 +379,7 @@ def _cmd_report(args) -> int:
                 projects.append((proj, tasks))
                 break
     if not projects:
-        print("report: no projects defined in this workbook", file=sys.stderr)
+        _error("no projects defined in this workbook")
         return 2
     out = args.output
     if out.endswith(".md"):
@@ -353,12 +409,9 @@ def _cmd_schedule(args) -> int:
     """
     from .core.pm.schedule import auto_schedule, compute_cpm, critical_path
     from .core.pm.taskmodel import detect_columns, parse_tasks, write_task
-    from .engine.document import Document
 
-    try:
-        doc = Document.open(args.file)
-    except Exception as exc:  # noqa: BLE001 — surface any open failure cleanly
-        print(f"schedule: cannot open {args.file}: {exc}", file=sys.stderr)
+    doc = _open(args.file)
+    if doc is None:
         return 2
     wb = doc.workbook
     projects = []
@@ -379,7 +432,7 @@ def _cmd_schedule(args) -> int:
                 projects.append((proj, s, tasks))
                 break
     if not projects:
-        print("schedule: no projects defined in this workbook", file=sys.stderr)
+        _error("no projects defined in this workbook")
         return 2
 
     rc = 0
@@ -389,13 +442,13 @@ def _cmd_schedule(args) -> int:
         try:
             cpm = compute_cpm(tasks)
         except ValueError as exc:
-            print(f"  schedule: {exc}", file=sys.stderr)
+            _error(str(exc))
             rc = 1
             continue
         titles = {t.id: t.title for t in tasks}
         crit = critical_path(cpm)
         if crit:
-            path = " -> ".join(f"{tid} ({titles.get(tid, '')})" for tid in crit)
+            path = ", then ".join(f"{tid} ({titles.get(tid, '')})" for tid in crit)
             print(f"  critical path: {path}")
         else:
             print("  critical path: (none)")
@@ -440,7 +493,7 @@ def _cmd_tasks(args) -> int:
     """``abax tasks FILE`` — list each project's tasks, then validate them.
 
     For every project defined in the workbook (or only ``--project NAME``),
-    print one line per task — id, title, status, start → due, assignee —
+    print one line per task — id, title, status, start to due, assignee —
     followed by a validation section flagging:
 
     - **overdue** tasks (due before today, status not done-like — the same
@@ -458,16 +511,13 @@ def _cmd_tasks(args) -> int:
 
     from .core.pm.portfolio import overdue_tasks
     from .core.pm.taskmodel import parse_tasks
-    from .engine.document import Document
 
-    try:
-        doc = Document.open(args.file)
-    except Exception as exc:  # noqa: BLE001 — surface any open failure cleanly
-        print(f"tasks: cannot open {args.file}: {exc}", file=sys.stderr)
+    doc = _open(args.file)
+    if doc is None:
         return 2
     wb = doc.workbook
     if args.project is not None and wb.projects.get(args.project) is None:
-        print(f"tasks: no such project: {args.project!r}", file=sys.stderr)
+        _error(f"no such project: {args.project!r}")
         return 2
     projects = []
     for proj in wb.projects:
@@ -489,7 +539,7 @@ def _cmd_tasks(args) -> int:
                 projects.append((proj, tasks))
                 break
     if not projects:
-        print("tasks: no projects defined in this workbook", file=sys.stderr)
+        _error("no projects defined in this workbook")
         return 2
 
     today = date.today()
@@ -505,7 +555,7 @@ def _cmd_tasks(args) -> int:
             start = t.start.isoformat() if t.start else "-"
             due = t.due.isoformat() if t.due else "-"
             line = (f"  {t.id:<{w_id}}  {t.title:<{w_title}}  "
-                    f"{(t.status or '-'):<{w_status}}  {start:>10} -> {due:<10}  "
+                    f"{(t.status or '-'):<{w_status}}  {start:>10} to {due:<10}  "
                     f"{t.assignee}")
             print(line.rstrip())
 
@@ -541,15 +591,12 @@ def _cmd_profile(args) -> int:
     Exit codes: 0 = report printed, 2 = open error / unknown sheet.
     """
     from .core import profile
-    from .engine.document import Document
 
-    try:
-        doc = Document.open(args.file)
-    except Exception as exc:  # noqa: BLE001 — surface any open failure cleanly
-        print(f"profile: cannot open {args.file}: {exc}", file=sys.stderr)
+    doc = _open(args.file)
+    if doc is None:
         return 2
     if args.sheet is not None and doc.workbook.get_sheet(args.sheet) is None:
-        print(f"profile: no such sheet: {args.sheet!r}", file=sys.stderr)
+        _error(f"no such sheet: {args.sheet!r}")
         return 2
     timings = profile.profile_recalc(
         doc.workbook, sheet=args.sheet, repeat=max(1, args.repeat))
@@ -593,42 +640,52 @@ def _cmd_tui(args, registry) -> int:
     return run_tui(args.file, registry)
 
 
-def _cmd_view(path: str, sheet_name: str | None) -> int:
-    from .engine.document import Document
-
-    doc = Document.open(path)
+def _cmd_view(path: str, sheet_name: str | None, json_output: bool = False) -> int:
+    doc = _open(path)
+    if doc is None:
+        return 2
     sheet = doc.workbook.get_sheet(sheet_name) if sheet_name else doc.workbook.sheet
     if sheet is None:
-        print(f"no such sheet: {sheet_name}", file=sys.stderr)
+        _error(f"no such sheet: {sheet_name}")
         return 2
-    print(_render_table(sheet))
+    if json_output:
+        columns, rows = _table(sheet)
+        _print_json({"sheet": sheet.name, "columns": columns, "rows": rows})
+    else:
+        print(_render_table(sheet))
     return 0
 
 
 def _cmd_convert(src: str, dst: str, values: bool) -> int:
-    from .engine.document import Document
-
-    doc = Document.open(src)
+    doc = _open(src)
+    if doc is None:
+        return 2
+    _print_warnings(doc)
     try:
         doc.save(dst)
-    except RuntimeError as exc:  # e.g. openpyxl missing
-        print(str(exc), file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 - e.g. openpyxl missing, unknown type
+        _error(f"cannot save {dst}: {_reason(exc)}")
         return 3
-    print(f"converted {src} -> {dst}")
+    _print_warnings(doc)  # the save replaced the list with its own notes
+    print(f"converted {src} to {dst}")
     return 0
 
 
-def _cmd_get(path: str, ref: str) -> int:
-    from .engine.document import Document
+def _print_warnings(doc) -> None:
+    for note in doc.warnings:
+        print("Warning: " + " ".join(note.split()), file=sys.stderr)
 
-    doc = Document.open(path)
+
+def _cmd_get(path: str, ref: str) -> int:
+    doc = _open(path)
+    if doc is None:
+        return 2
     print(doc.workbook.sheet.format_value(doc.workbook.sheet.get(ref)))
     return 0
 
 
 def _cmd_macro(args, registry, udfs) -> int:
     if args.macro_cmd == "run":
-        from .engine.document import Document
         from .macros import MacroError, run_macro
 
         cursor = None
@@ -636,11 +693,13 @@ def _cmd_macro(args, registry, udfs) -> int:
             from .core.reference import parse_a1
 
             cursor = parse_a1(args.at)
-        doc = Document.open(args.file)
+        doc = _open(args.file)
+        if doc is None:
+            return 2
         try:
             ctx = run_macro(registry, args.name, doc.workbook, cursor=cursor)
         except MacroError as exc:
-            print(str(exc), file=sys.stderr)
+            _error(str(exc))
             return 4
         for msg in ctx.messages:
             print(msg)
@@ -675,13 +734,13 @@ def _cmd_notebook(args) -> int:
     try:
         summary = run_notebook(args.path, out)
     except Exception as exc:  # noqa: BLE001 - surface any read/execute failure cleanly
-        print(f"notebook run failed: {exc}", file=sys.stderr)
+        _file_error("run", args.path, exc)
         return 4
     ran = summary.get("cells", "?")
     errs = summary.get("error_cells") or []
     msg = f"executed {ran} cell(s); wrote {out}"
     if errs:
-        msg += f" ({len(errs)} cell(s) raised — see the notebook outputs)"
+        msg += f" ({len(errs)} cell(s) raised, see the notebook outputs)"
     print(msg)
     return 0
 
@@ -697,11 +756,11 @@ def _cmd_fetch(args) -> int:
         with urlfetch.fetched(args.url) as path:
             doc = Document.open(str(path))
     except Exception as exc:  # noqa: BLE001 - surface network/parse failures cleanly
-        print(f"fetch failed: {exc}", file=sys.stderr)
+        _error(f"fetch failed: {exc}")
         return 4
     sheet = doc.workbook.get_sheet(args.sheet) if args.sheet else doc.workbook.sheet
     if sheet is None:
-        print(f"no such sheet: {args.sheet!r}", file=sys.stderr)
+        _error(f"no such sheet: {args.sheet!r}")
         return 2
     print(_render_table(sheet))
     return 0
@@ -713,14 +772,18 @@ def _cmd_sql(args) -> int:
     from .engine import dbapi
 
     try:
+        if args.db != ":memory:":
+            # sqlite creates a missing file, so a typo would leave an empty
+            # database behind and be reported as a missing table.
+            open(args.db, "rb").close()
         conn = sqlite3.connect(args.db)
     except Exception as exc:  # noqa: BLE001
-        print(f"cannot open database: {exc}", file=sys.stderr)
+        _file_error("open", args.db, exc)
         return 4
     try:
         headers, rows = dbapi.query(conn, args.query)
     except Exception as exc:  # noqa: BLE001 - bad SQL / unreadable db
-        print(f"query failed: {exc}", file=sys.stderr)
+        _error(f"cannot query {args.db}: {exc}")
         return 4
     finally:
         conn.close()
@@ -730,32 +793,33 @@ def _cmd_sql(args) -> int:
             widths[i] = max(widths[i], len(str(cell)))
     line = "  ".join(h.ljust(widths[i]) for i, h in enumerate(headers))
     print(line)
-    print("  ".join("-" * w for w in widths))
     for row in rows:
         print("  ".join(str(c).ljust(widths[i]) for i, c in enumerate(row)))
     return 0
 
 
-def _render_table(sheet) -> str:
+def _table(sheet) -> tuple[list[str], list[list[str]]]:
+    """Column letters and display text: what both the table and the JSON show."""
     from .core.reference import index_to_col
 
     n_rows, n_cols = sheet.used_bounds()
     if n_rows == 0:
+        return [], []
+    return ([index_to_col(c) for c in range(n_cols)],
+            [[sheet.display(r, c) for c in range(n_cols)] for r in range(n_rows)])
+
+
+def _render_table(sheet) -> str:
+    headers, rows = _table(sheet)
+    if not rows:
         return "(empty)"
-    cells = [[sheet.display(r, c) for c in range(n_cols)] for r in range(n_rows)]
-    headers = [index_to_col(c) for c in range(n_cols)]
-    row_label_w = len(str(n_rows))
-    widths = [
-        max(len(headers[c]), max((len(cells[r][c]) for r in range(n_rows)), default=0))
-        for c in range(n_cols)
-    ]
-    out = [" " * row_label_w + " | " + " | ".join(h.ljust(widths[c]) for c, h in enumerate(headers))]
-    out.append("-" * len(out[0]))
-    for r in range(n_rows):
-        line = str(r + 1).rjust(row_label_w) + " | "
-        line += " | ".join(cells[r][c].ljust(widths[c]) for c in range(n_cols))
-        out.append(line)
-    return "\n".join(out)
+    row_label_w = len(str(len(rows)))
+    widths = [max(len(cell) for cell in col) for col in zip(headers, *rows, strict=True)]
+    labels = ["", *(str(r) for r in range(1, len(rows) + 1))]
+    return "\n".join(
+        f"{label:>{row_label_w}} | "
+        + " | ".join(cell.ljust(w) for cell, w in zip(cells, widths, strict=True))
+        for label, cells in zip(labels, [headers, *rows], strict=True))
 
 
 if __name__ == "__main__":

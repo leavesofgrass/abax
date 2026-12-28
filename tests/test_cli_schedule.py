@@ -78,7 +78,7 @@ def test_cli_schedule_missing_file_errors(capsys):
 
     rc = main(["schedule", "does_not_exist.abax"])
     assert rc == 2
-    assert "cannot open" in capsys.readouterr().err
+    assert "file not found" in capsys.readouterr().err
 
 
 def _write_dated_book(tmp_path):

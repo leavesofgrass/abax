@@ -77,9 +77,9 @@ def test_render_text_has_marker_lines():
     diff = diff_envelopes(_old_env(), _new_env())
     report = render_text(diff)
 
-    assert "+B5: 42" in report
-    assert "-C1: old" in report
-    assert "~A1: =B1+C1 -> =B1*C1" in report
+    assert "added B5: 42" in report
+    assert "removed C1: old" in report
+    assert "changed A1: =B1+C1 to =B1*C1" in report
     assert "Sheet2" in report
     assert "(added sheet)" in report
 
