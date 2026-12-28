@@ -35,7 +35,8 @@ def win(app):
 
 def test_cluster_reflects_vim_and_theme(win):
     win._update_status_cluster()
-    assert win._sb_vim.text() == ("VIM" if win._settings.vim_mode else "INS")
+    assert win._sb_vim.text() == (
+        "Insert, vim on" if win._settings.vim_mode else "Insert")
     assert win._sb_theme.text() == win._settings.theme
     before = win._sb_vim.text()
     win.toggle_vim_mode()
