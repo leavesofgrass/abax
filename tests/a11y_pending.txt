@@ -7,6 +7,10 @@ calc/ti_faceplate.py
 chart_overlay.py
 command_palette.py
 console/pyconsole.py
+# The two terminals start a real shell, so no test builds them. PtyView takes
+# focus, paints itself and has no name. Checked by hand.
+console/ptyterminal.py
+console/terminal.py
 dialogs/border_dialog.py
 dialogs/budget_dialog.py
 dialogs/business_chart_dialog.py
