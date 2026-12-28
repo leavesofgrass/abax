@@ -5,7 +5,7 @@ cell strings — formulas and literal values exactly as stored in the envelope
 (``data.sheets[].cells`` maps A1 ref -> raw text; see
 :meth:`abax.core.workbook.Workbook.to_envelope`). We diff those raw strings and
 nothing else, which is why the result is *lossless* in the sense that matters for
-review: a formula edit (``=B1+C1`` -> ``=B1*C1``) shows as a change, never as a
+review: a formula edit (``=B1+C1`` to ``=B1*C1``) shows as a change, never as a
 value that silently recomputed. Working on the envelope (rather than a live
 ``Workbook``) keeps the engine cheap and side-effect-free — no evaluation, no
 dependency graph, no Qt — so it can back a CLI ``abax diff``, a TUI pane, or a
@@ -39,6 +39,7 @@ __all__ = [
     "diff_envelopes",
     "diff_files",
     "render_text",
+    "to_dict",
 ]
 
 # --- ANSI colouring ---------------------------------------------------------
@@ -57,7 +58,12 @@ class DiffError(Exception):
 
     Front-ends catch this and show ``str(exc)`` to the user, so the message is
     written to be read by a human, not chained from a low-level exception.
+    ``path`` is the file at fault when one could not be read, else ``None``.
     """
+
+    def __init__(self, message: str, path: str | None = None) -> None:
+        super().__init__(message)
+        self.path = path
 
 
 @dataclass
@@ -200,21 +206,23 @@ def diff_files(old_path: str, new_path: str) -> WorkbookDiff:
     Any read or JSON-parse failure is re-raised as :class:`DiffError` with the
     offending path, so a bad file never surfaces as a bare traceback.
     """
-    return diff_envelopes(_load_json(old_path, "old"), _load_json(new_path, "new"))
+    return diff_envelopes(_load_json(old_path), _load_json(new_path))
 
 
-def _load_json(path: str, where: str) -> dict:
+def _load_json(path: str) -> dict:
     """Read and JSON-decode one file, converting every failure to DiffError."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except OSError as exc:
-        raise DiffError(f"cannot read {where} file {path!r}: {exc}") from exc
+        raise DiffError(f"cannot read {path}: {exc}", path) from exc
+    except UnicodeDecodeError as exc:
+        raise DiffError(f"not a text file: {path}", path) from exc
     try:
         obj = json.loads(text)
     except json.JSONDecodeError as exc:
-        raise DiffError(f"{where} file {path!r} is not valid JSON: {exc}") from exc
+        raise DiffError(f"not valid JSON: {path}: {exc}", path) from exc
     if not isinstance(obj, dict):
-        raise DiffError(f"{where} file {path!r} did not contain a JSON object")
+        raise DiffError(f"not a workbook: {path}", path)
     return obj
 
 
@@ -225,38 +233,74 @@ def _paint(text: str, code: str, color: bool) -> str:
     return f"{code}{text}{_RESET}" if color else text
 
 
+def _one_line(raw: str) -> str:
+    """``raw`` on one line: control characters are spelled as escapes.
+
+    Without this a line break in a cell would read as a further change, and an
+    escape code in a cell would reach the terminal. :func:`to_dict` is exact.
+    """
+    if not raw:
+        return "(empty)"
+    return "".join(ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii")
+                   for ch in raw)
+
+
 def render_text(diff: WorkbookDiff, *, color: bool = False) -> str:
-    """Render a unified, human-readable report grouped by sheet.
+    """Render the differences in words: the counts first, then sheet by sheet.
 
-    One line per changed cell:
-
-        ``+B5: 42``            a cell was added (green)
-        ``-C9: old``           a cell was removed (red)
-        ``~A1: =B1+C1 -> =B1*C1``  a cell changed (yellow)
+        ``Cells: 1 added, 1 removed, 1 changed``
+        ``Sheet: Data``
+        ``added B5: 42``
+        ``removed C2: 7``
+        ``changed A1: 3 to 4``
 
     Sheets with no differences are skipped entirely, so an identical pair of
     workbooks renders to the empty string (a caller can print "no changes"
-    itself). Whole-sheet add/remove is annotated on the sheet header. With
-    ``color=True`` each line is coloured green/red/yellow via ANSI SGR codes.
+    itself). A sheet on one side only says so after its name. ``color=True``
+    also paints the lines green, red and yellow; the caller decides that, and
+    the words carry the meaning either way.
     """
-    blocks: list[str] = []
+    if diff.is_empty:
+        return ""
+    blocks = [f"Cells: {diff.added} added, {diff.removed} removed, {diff.changed} changed"]
     for sd in diff.sheets:
         if sd.is_empty:
             continue
-        header = sd.name
+        header = f"Sheet: {_one_line(sd.name)}"
         if sd.only_in == "new":
-            header += "  (added sheet)"
+            header += " (added sheet)"
         elif sd.only_in == "old":
-            header += "  (removed sheet)"
+            header += " (removed sheet)"
         lines = [header]
         # Deterministic per-sheet ordering (A1 refs sorted as plain strings keeps
         # the report stable run-to-run without pulling in reference parsing).
         for ref in sorted(sd.added):
-            lines.append(_paint(f"  +{ref}: {sd.added[ref]}", _GREEN, color))
+            lines.append(_paint(f"added {ref}: {_one_line(sd.added[ref])}", _GREEN, color))
         for ref in sorted(sd.removed):
-            lines.append(_paint(f"  -{ref}: {sd.removed[ref]}", _RED, color))
+            lines.append(_paint(f"removed {ref}: {_one_line(sd.removed[ref])}", _RED, color))
         for ref in sorted(sd.changed):
-            old, new = sd.changed[ref]
-            lines.append(_paint(f"  ~{ref}: {old} -> {new}", _YELLOW, color))
+            old, new = (_one_line(v) for v in sd.changed[ref])
+            lines.append(_paint(f"changed {ref}: {old} to {new}", _YELLOW, color))
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
+
+
+def to_dict(diff: WorkbookDiff) -> dict:
+    """The facts of :func:`render_text` as plain data for JSON, values exact."""
+    return {
+        "identical": diff.is_empty,
+        "added": diff.added,
+        "removed": diff.removed,
+        "changed": diff.changed,
+        "sheets": [
+            {
+                "name": sd.name,
+                "only_in": sd.only_in,
+                "added": {ref: sd.added[ref] for ref in sorted(sd.added)},
+                "removed": {ref: sd.removed[ref] for ref in sorted(sd.removed)},
+                "changed": {ref: {"old": sd.changed[ref][0], "new": sd.changed[ref][1]}
+                            for ref in sorted(sd.changed)},
+            }
+            for sd in diff.sheets if not sd.is_empty
+        ],
+    }
