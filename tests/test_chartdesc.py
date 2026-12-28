@@ -342,3 +342,28 @@ def test_every_embedded_kind_is_described(kind):
     assert d.long.startswith("T.")
     assert d.table.rows
     assert all(len(r) == len(d.table.headers) for r in d.table.rows)
+
+
+# --- two different values never read the same --------------------------------
+
+def test_close_values_gain_digits_until_they_read_differently():
+    d = describe(_line([20000.2, 20000.4, 20000.3]))
+    assert d.summary == "Rising line, low 20,000.2, high 20,000.4"
+    assert "Low 20,000.2 at" in d.long and "high 20,000.4 at" in d.long
+
+
+def test_a_range_too_long_for_the_summary_is_left_out_not_blurred():
+    d = describe(_line([100000.2, 100000.4, 100000.3]))
+    assert "low 100,000, high 100,000" not in d.summary
+    assert len(d.summary) <= 40
+    assert "Low 100,000.2 at" in d.long and "high 100,000.4 at" in d.long
+
+
+def test_close_large_values_gain_digits_in_the_long_description():
+    d = describe(_line([1e9, 1.00001e9]))
+    assert "Starts at 1 billion, ends at 1.00001 billion." in d.long
+
+
+def test_values_that_read_differently_keep_their_short_form():
+    d = describe(_line([1234.4, 5678.6]))
+    assert "low 1234, high 5679" in d.summary

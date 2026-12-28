@@ -166,24 +166,39 @@ def _finite(v: float) -> Optional[float]:
     return v if math.isfinite(v) else None
 
 
-def _text(v: float) -> str:
-    """A number as it should be heard: short, with no plus sign or padding."""
+def _text(v: float, extra: int = 0) -> str:
+    """A number as it should be heard: short, with no plus sign or padding.
+
+    ``extra`` adds that many digits, for telling two close values apart.
+    """
     if not math.isfinite(v):
         return "out of range"
     if v == 0:
         return "0"
     size = abs(v)
     if size >= 1e15 or size < 1e-3:
-        mantissa, exponent = f"{v:.3e}".split("e")
+        mantissa, exponent = f"{v:.{3 + extra}e}".split("e")
         return f"{mantissa.rstrip('0').rstrip('.')}e{int(exponent)}"
     for scale, word in ((1e12, "trillion"), (1e9, "billion"), (1e6, "million")):
         if size >= scale:
-            return f"{v / scale:.4g} {word}"
-    if size >= 10000:
-        return f"{v:,.0f}"
+            return f"{v / scale:.{4 + extra}g} {word}"
     if size >= 1000:
-        return f"{v:.0f}"
-    return f"{v:.4g}"
+        whole = f"{v:,.{extra}f}" if size >= 10000 else f"{v:.{extra}f}"
+        return whole.rstrip("0").rstrip(".") if extra else whole
+    return f"{v:.{4 + extra}g}"
+
+
+_MAX_EXTRA_DIGITS = 8
+
+
+def _pair(a: float, b: float) -> tuple:
+    """Two numbers in words. Different values gain digits until they read
+    differently, so "low 100,000, high 100,000" is never said of a range."""
+    for extra in range(_MAX_EXTRA_DIGITS + 1):
+        texts = _text(a, extra), _text(b, extra)
+        if a == b or texts[0] != texts[1]:
+            break
+    return texts
 
 
 def _count(n: int, one: str, many: str) -> str:
@@ -319,7 +334,8 @@ def _low_high(ys: Sequence[float], unit: str) -> tuple:
     if _all_equal(ys):
         base = f"all {_text(ys[0])}"
     else:
-        base = f"low {_text(min(ys))}, high {_text(max(ys))}"
+        low, high = _pair(min(ys), max(ys))
+        base = f"low {low}, high {high}"
     return (f"{base} {unit}", base) if unit else (base,)
 
 
@@ -447,8 +463,8 @@ def _trend_words(p: _Points) -> str:
 
 
 def _low_high_line(p: _Points) -> str:
-    return (f"Low {_text(p.ys[p.low])} at {p.places[p.low]}, "
-            f"high {_text(p.ys[p.high])} at {p.places[p.high]}.")
+    low, high = _pair(p.ys[p.low], p.ys[p.high])
+    return f"Low {low} at {p.places[p.low]}, high {high} at {p.places[p.high]}."
 
 
 def _outlier_lines(p: _Points, with_place: bool = True) -> list:
@@ -473,7 +489,8 @@ def _trend_lines(p: _Points) -> list:
     lines.append(_low_high_line(p))
     # "Starts" and "ends" mean something only when x runs one way.
     if all(a < b for a, b in zip(p.xs, p.xs[1:])):
-        lines.append(f"Starts at {_text(p.ys[0])}, ends at {_text(p.ys[-1])}.")
+        first, last = _pair(p.ys[0], p.ys[-1])
+        lines.append(f"Starts at {first}, ends at {last}.")
     return lines + _outlier_lines(p)
 
 
@@ -493,9 +510,11 @@ def _distribution_lines(p: _Points) -> list:
     if p.flat:
         return [f"{p.name}: {count}, all {_text(p.ys[0])}."]
     q1, median, q3 = (quantile(p.ys, q) for q in (0.25, 0.5, 0.75))
+    q1_text, q3_text = _pair(q1, q3)
+    low, high = _pair(p.ys[p.low], p.ys[p.high])
     return [f"{p.name}: {count}, median {_text(median)}.",
-            f"The middle half runs from {_text(q1)} to {_text(q3)}.",
-            f"Low {_text(p.ys[p.low])}, high {_text(p.ys[p.high])}.",
+            f"The middle half runs from {q1_text} to {q3_text}.",
+            f"Low {low}, high {high}.",
             *_outlier_lines(p, with_place=False)]
 
 
@@ -514,8 +533,9 @@ def _grid_lines(pts: list) -> list:
     high = max(cells, key=lambda c: c[0])
     if _all_equal([c[0] for c in cells]):
         return [f"All cells are {_text(low[0])}."]
-    return [f"High {_text(high[0])} in {high[1]}, {high[2]}.",
-            f"Low {_text(low[0])} in {low[1]}, {low[2]}."]
+    low_text, high_text = _pair(low[0], high[0])
+    return [f"High {high_text} in {high[1]}, {high[2]}.",
+            f"Low {low_text} in {low[1]}, {low[2]}."]
 
 
 def _mean(ys: Sequence[float]) -> float:
