@@ -14,7 +14,8 @@ screen reader is asked to speak it. The caller only names the *kind*:
 ``ERROR``, ``MODE``
     Spoken at once, interrupting, and never dropped as a repeat.
 
-The same words within 1.5 seconds are spoken once, and the ``announce_level``
+The same words twice in a row within 1.5 seconds are spoken once (other words
+in between make them news again), and the ``announce_level``
 setting says how much is spoken. Neither ever changes what is *shown*.
 
 From a window: ``self._set_status("Sorted 12 rows", RESULT)``. From a dialog
@@ -66,7 +67,7 @@ class Announcer:
         self._window = weakref.ref(window) if window is not None else lambda: None
         self._clock = clock
         self._post = post
-        self._recent: dict[str, float] = {}   # text -> when it was last spoken
+        self._last_spoken: tuple[str, float] | None = None   # text, when
         self._last_progress: float | None = None
         self.last_message = ""
         self.last_notice = ""
@@ -95,7 +96,7 @@ class Announcer:
             return False
         if not self._speak(text, kind in _URGENT, source):
             return False
-        self._recent[text] = now
+        self._last_spoken = (text, now)
         if kind is PROGRESS:
             self._last_progress = now
         return True
@@ -125,10 +126,12 @@ class Announcer:
         return kind in _URGENT or level != "errors"
 
     def _too_soon(self, text: str, kind: Kind, now: float) -> bool:
-        self._recent = {t: at for t, at in self._recent.items()
-                        if now - at < REPEAT_SECONDS}
-        if text in self._recent:
-            return True
+        # Only the text spoken last can be a repeat: a toggle switched back,
+        # or a list item returned to, is news again.
+        if self._last_spoken is not None:
+            last, at = self._last_spoken
+            if text == last and now - at < REPEAT_SECONDS:
+                return True
         return (kind is PROGRESS and self._last_progress is not None
                 and now - self._last_progress < PROGRESS_SECONDS)
 

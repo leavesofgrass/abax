@@ -111,10 +111,13 @@ def test_the_same_text_is_dropped_for_a_second_and_a_half(rig):
     assert len(rig.window.bar.shown) == 3      # every one of them was shown
 
 
-def test_other_text_in_between_does_not_hide_a_repeat(rig):
-    for text in ("Copied", "Pasted", "Copied"):
-        rig.say.say(text, RESULT)
-    assert rig.words() == ["Copied", "Pasted"]
+def test_only_the_last_text_spoken_counts_as_a_repeat(rig):
+    # A toggle switched on, off and on again must end on "on"; a list walked
+    # down and back up must name the item returned to.
+    for text in ("Bold on", "Bold off", "Bold on"):
+        assert rig.say.say(text, RESULT)
+    assert rig.words() == ["Bold on", "Bold off", "Bold on"]
+    assert not rig.say.say("Bold on", RESULT)  # the same text again, at once
 
 
 @pytest.mark.parametrize("kind", [ERROR, MODE])
@@ -145,11 +148,12 @@ def test_a_message_that_could_not_be_spoken_is_not_a_repeat(rig):
     assert rig.say.say("Copied", RESULT) is True
 
 
-def test_the_repeat_memory_does_not_grow(rig):
-    for i in range(500):
-        rig.say.say(f"Row {i}", RESULT)
-        rig.clock.now += 1.0
-    assert len(rig.say._recent) <= 3
+def test_a_repeat_is_measured_from_when_it_was_last_spoken(rig):
+    assert rig.say.say("Copied", RESULT)
+    rig.clock.now += 1.0
+    assert not rig.say.say("Copied", RESULT)   # dropped, so the clock is not reset
+    rig.clock.now += 0.5                       # 1.5 s after it was spoken
+    assert rig.say.say("Copied", RESULT)
 
 
 # --- how much is spoken ----------------------------------------------------
