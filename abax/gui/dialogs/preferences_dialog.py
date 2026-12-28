@@ -4,8 +4,9 @@ A tabbed dialog over everything stored in ``settings.json``, grouped into logica
 sections:
 
 * **Appearance** — GUI theme, TUI theme, OpenDyslexic font, default zoom, the
-  interface toggles (toolbar, vim-style keys), and the embedded-chart render
-  backend.
+  interface toggles (toolbar, vim-style keys and the mode they start in), and the
+  embedded-chart render backend.
+* **Accessibility** — contrast, speech, and how much is announced.
 * **Calculator** — default model, faceplate style, angle mode, and the optional
   faceplate-art folder / repository.
 * **System** — autosave cadence, code-execution isolation, and whether optional
@@ -64,6 +65,19 @@ _THEMES = [
     ("high_contrast", "High contrast"),
 ]
 
+# vim_start_mode choices — the grid's mode at launch while vim keys are on.
+_VIM_START = [
+    ("insert", "Insert: typing edits the cell"),
+    ("normal", "Normal: letters are commands"),
+]
+
+# announce_level choices — how much the screen reader is asked to speak.
+_ANNOUNCE = [
+    ("all", "All messages"),
+    ("errors", "Errors and mode changes only"),
+    ("none", "None"),
+]
+
 # The three code-isolation levels, matching mixin_console._ISOLATION_ORDER.
 _ISOLATION = [
     ("off", "Off — in-process (no isolation)"),
@@ -113,6 +127,7 @@ class PreferencesDialog(QDialog):
     def _build(self) -> None:
         root = QVBoxLayout(self)
         tabs = QTabWidget(self)
+        tabs.setAccessibleName("Preference sections")
         tabs.addTab(self._appearance_tab(), "Appearance")
         tabs.addTab(self._accessibility_tab(), "Accessibility")
         tabs.addTab(self._calculator_tab(), "Calculator")
@@ -167,6 +182,12 @@ class PreferencesDialog(QDialog):
         iform.addRow(self._show_toolbar)
         self._vim = QCheckBox("Vim-style modal keys (Normal / Insert / Visual)", iface_box)
         iform.addRow(self._vim)
+        self._vim_start = QComboBox(iface_box)
+        self._vim_start.setAccessibleName("Mode at start")
+        for key, label in _VIM_START:
+            self._vim_start.addItem(label, key)
+        iform.addRow("Mode at start:", self._vim_start)
+        self._vim.toggled.connect(self._vim_start.setEnabled)
         outer.addWidget(iface_box)
 
         chart_box = QGroupBox("Embedded charts", page)
@@ -191,6 +212,11 @@ class PreferencesDialog(QDialog):
         self._speak_on_move = QCheckBox(
             "Speak the active cell as I move (text-to-speech)", a11y_box)
         form.addRow(self._speak_on_move)
+        self._announce = QComboBox(a11y_box)
+        self._announce.setAccessibleName("Announcements")
+        for key, label in _ANNOUNCE:
+            self._announce.addItem(label, key)
+        form.addRow("Announcements:", self._announce)
         self._tui_screen_reader = QCheckBox(
             "Screen-reader-friendly TUI (single-line, reader-first rendering)", a11y_box)
         form.addRow(self._tui_screen_reader)
@@ -242,6 +268,7 @@ class PreferencesDialog(QDialog):
         aform = QFormLayout(art_box)
         dir_row = QHBoxLayout()
         self._faceplate_dir = QLineEdit(art_box)
+        self._faceplate_dir.setAccessibleName("Assets folder")
         self._faceplate_dir.setPlaceholderText("Folder with faceplate images (blank = bundled)")
         browse = QPushButton("Browse...", art_box)
         browse.clicked.connect(self._pick_faceplate_dir)
@@ -336,11 +363,15 @@ class PreferencesDialog(QDialog):
         self._dyslexic.setChecked(bool(getattr(s, "dyslexic_font", False)))
         self._zoom.setValue(float(getattr(s, "zoom", 1.0) or 1.0))
         self._show_toolbar.setChecked(bool(getattr(s, "show_toolbar", True)))
-        self._vim.setChecked(bool(getattr(s, "vim_mode", True)))
+        vim = bool(getattr(s, "vim_mode", True))
+        self._vim.setChecked(vim)
+        self._select(self._vim_start, getattr(s, "vim_start_mode", "insert"))
+        self._vim_start.setEnabled(vim)
         self._select(self._chart_backend, getattr(s, "chart_backend", "auto") or "auto")
 
         self._high_contrast.setChecked(bool(getattr(s, "high_contrast", False)))
         self._speak_on_move.setChecked(bool(getattr(s, "speak_on_move", False)))
+        self._select(self._announce, getattr(s, "announce_level", "all"))
         self._tui_screen_reader.setChecked(bool(getattr(s, "tui_screen_reader", False)))
 
         self._select(self._calc_model, getattr(s, "calc_model", "") or _CALC_DEFAULT_MODEL)
@@ -414,6 +445,8 @@ class PreferencesDialog(QDialog):
         # in the TUI). high_contrast is honoured on the next theme apply / launch.
         s.high_contrast = self._high_contrast.isChecked()
         s.speak_on_move = self._speak_on_move.isChecked()
+        s.announce_level = self._announce.currentData()   # read on every message
+        s.vim_start_mode = self._vim_start.currentData()  # read at the next launch
         s.tui_screen_reader = self._tui_screen_reader.isChecked()
 
         s.tui_theme = self._tui_theme.currentData()
