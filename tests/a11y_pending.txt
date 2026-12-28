@@ -29,7 +29,6 @@ dialogs/macro_manager_dialog.py
 dialogs/name_manager_dialog.py
 dialogs/pivot_sidebar.py
 dialogs/pm_scenario_dialog.py
-dialogs/preferences_dialog.py
 dialogs/profile_dialog.py
 dialogs/sort_dialog.py
 dialogs/sql_dialog.py

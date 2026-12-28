@@ -10,8 +10,9 @@ A ``QTableView`` over :class:`~abax.gui.grid_model.AbaxTableModel` that:
 2. **owns Excel-faithful keyboard navigation in one place**: Enter advances down
    (Shift+Enter up), Tab right (Shift+Tab left), F2 edits in place, a printable
    key starts a replace-mode edit, Ctrl+Arrow jumps to the data edge, Ctrl+Home/
-   End jump to A1 / last used cell. ``:`` and the vim movement keys are left to
-   propagate to the window, so the command palette and vim mode are unaffected.
+   End jump to A1 / last used cell. In Normal and Visual (see
+   :mod:`abax.gui.modes`) letters never start an edit: they are left to
+   propagate to the window, which runs them as commands.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from .._qtcompat import (
     QToolTip,
     pyqtSignal,
 )
+from ..modes import Event, Mode
 from ...core.reference import to_a1
 
 # Excel-style dynamic-array spill outline colour (a calm blue).
@@ -62,7 +64,8 @@ _BORDER_WIDTH = {"thin": 1, "medium": 2, "thick": 3}
 _COMMENT_COLOR = "#dc2626"
 _COMMENT_MARKER_SIZE = 6
 
-_VIM_KEYS = frozenset("jkhlgG/")
+_ARROWS = {Qt.Key.Key_Up: (-1, 0), Qt.Key.Key_Down: (1, 0),
+           Qt.Key.Key_Left: (0, -1), Qt.Key.Key_Right: (0, 1)}
 
 
 class GridDelegate(QStyledItemDelegate):
@@ -215,20 +218,31 @@ class GridDelegate(QStyledItemDelegate):
         return None
 
     def createEditor(self, parent, option, index):  # noqa: N802 (Qt override)
+        # The name a screen reader speaks as focus moves into the editor.
+        name = f"Edit {to_a1(index.row(), index.column())}"
         rule = self._list_rule(index)
         if rule is not None:
             combo = QComboBox(parent)
             combo.setEditable(True)
             combo.addItems(list(rule.values))
+            for w in (combo, combo.lineEdit()):   # the inner field has the focus
+                w.setAccessibleName(f"{name}, list")
+            self._win.mode_event(Event.EDIT_STARTED)
             return combo
         editor = super().createEditor(parent, option, index)
+        if editor is None:
+            return None
+        editor.setAccessibleName(name)
+        self._win.mode_event(Event.EDIT_STARTED)
         # Give the in-cell editor the same formula autocomplete as the formula bar
         # (function names + the workbook's defined names / sheet names). Held on the
         # editor so it lives for the edit and is torn down with it.
         if isinstance(editor, QLineEdit):
-            from ..completion import FormulaCompleter
+            from ..completion import FormulaCompleter, HintSpeaker
             editor._abax_completer = FormulaCompleter(
-                editor, context=getattr(self._win, "_completion_context", None))
+                editor, context=getattr(self._win, "_completion_context", None),
+                window=self._win)
+            editor._abax_hint_speaker = HintSpeaker(editor, self._win)
             # Show the same function argument-hint tooltip the formula bar shows,
             # anchored to the in-cell editor, whenever its text is a formula.
             editor.textEdited.connect(lambda _t, e=editor: self._show_arg_hint(e))
@@ -258,7 +272,8 @@ class GridDelegate(QStyledItemDelegate):
         return format_hint(hint, ("<b>", "</b>"))
 
     def _show_arg_hint(self, editor) -> None:
-        """Float the argument hint under the in-cell editor (or hide it)."""
+        """Float the argument hint under the in-cell editor (or hide it), and speak it."""
+        editor._abax_hint_speaker.update()
         rendered = self.arg_hint_text(editor.text(), editor.cursorPosition())
         if rendered is None:
             QToolTip.hideText()
@@ -336,8 +351,8 @@ class CellTableView(QTableView):
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
         # Typing a printable char starts a replace-mode edit; F2 / double-click
-        # edit in place. ':' and vim keys are intercepted in keyPressEvent so
-        # they reach the window instead of starting an edit.
+        # edit in place. In Normal and Visual, keyPressEvent hands letters to
+        # the window instead, so they never start an edit.
         self.setEditTriggers(
             QAbstractItemView.EditTrigger.DoubleClicked
             | QAbstractItemView.EditTrigger.EditKeyPressed
@@ -679,6 +694,28 @@ class CellTableView(QTableView):
                 else QItemSelectionModel.SelectionFlag.Deselect)
         self.selectionModel().select(sel, flag)
 
+    def extend_selection_to(self, row: int, col: int) -> None:
+        """Move the cursor to a cell and stretch the selection to it (Visual).
+
+        The fixed corner is the one opposite the cursor, read from the selection
+        itself, so there is nothing to keep in step when the mouse or another
+        command changes it.
+        """
+        cur_r, cur_c = max(0, self.currentRow()), max(0, self.currentColumn())
+        r1, c1, r2, c2 = self._selection_bounds() or (cur_r, cur_c, cur_r, cur_c)
+        model = self.model()
+        model.ensure_extent(row + 1, col + 1)
+        corner = model.index(r2 if cur_r == r1 else r1, c2 if cur_c == c1 else c1)
+        target = model.index(row, col)
+        flags = QItemSelectionModel.SelectionFlag
+        self.selectionModel().setCurrentIndex(target, flags.NoUpdate)
+        self.selectionModel().select(QItemSelection(corner, target), flags.ClearAndSelect)
+
+    def collapse_selection(self) -> None:
+        """Select only the cell the cursor is on (leaving Visual)."""
+        self.selectionModel().select(
+            self.currentIndex(), QItemSelectionModel.SelectionFlag.ClearAndSelect)
+
     # -- navigation (the Excel feel) --------------------------------------
 
     def move_cursor_by(self, dr: int, dc: int) -> None:
@@ -726,6 +763,7 @@ class CellTableView(QTableView):
     def closeEditor(self, editor, hint) -> None:  # noqa: N802 (Qt override)
         super().closeEditor(editor, hint)
         self.set_formula_refs(None)   # the edit is over — drop the ref boxes
+        self._win.mode_event(Event.EDIT_ENDED)
         move, self._pending_move = self._pending_move, None
         if move is not None:
             self.move_cursor_by(*move)
@@ -733,29 +771,31 @@ class CellTableView(QTableView):
     def _jump_edge(self, key) -> None:
         from ...core.navigation import jump_edge
 
-        dr, dc = {Qt.Key.Key_Up: (-1, 0), Qt.Key.Key_Down: (1, 0),
-                  Qt.Key.Key_Left: (0, -1), Qt.Key.Key_Right: (0, 1)}[key]
+        dr, dc = _ARROWS[key]
         populated = self._win._model.populated_cells()  # cached; rebuilt on mutation
         r, c = max(0, self.currentRow()), max(0, self.currentColumn())
         nr, nc = jump_edge(populated, r, c, dr, dc,
                            self.rowCount() - 1, self.columnCount() - 1)
-        self.setCurrentCell(nr, nc)
+        self._win.move_to(nr, nc)
         self.scrollTo(self.currentIndex())
-
-    def _vim_on(self) -> bool:
-        return bool(getattr(self._win._settings, "vim_mode", True))
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
         # While editing, the editor (and GridDelegate.eventFilter) own the keys.
         if self.state() == QAbstractItemView.State.EditingState:
             super().keyPressEvent(event)
             return
+        # A view reset drops an open editor without closing it; catch up here.
+        self._win.mode_event(Event.EDIT_ENDED)
         key = event.key()
         mods = event.modifiers()
         ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
         shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
         text = event.text()
 
+        if key == Qt.Key.Key_Escape:
+            self._win.mode_event(Event.ESCAPE)
+            event.accept()
+            return
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.move_cursor_by(-1 if shift else 1, 0)
             event.accept()
@@ -772,20 +812,22 @@ class CellTableView(QTableView):
             self.edit(self.currentIndex())
             event.accept()
             return
-        if ctrl and key in (Qt.Key.Key_Up, Qt.Key.Key_Down,
-                            Qt.Key.Key_Left, Qt.Key.Key_Right):
+        if ctrl and key in _ARROWS:
             self._jump_edge(key)
             event.accept()
             return
+        if key in _ARROWS and not shift and self._win._mode.mode is Mode.VISUAL:
+            self._win.move_selection(*_ARROWS[key])
+            event.accept()
+            return
         if key == Qt.Key.Key_Home:
-            self.setCurrentCell(0, 0) if ctrl else \
-                self.setCurrentCell(max(0, self.currentRow()), 0)
+            self._win.move_to(0 if ctrl else max(0, self.currentRow()), 0)
             self.scrollTo(self.currentIndex())
             event.accept()
             return
         if ctrl and key == Qt.Key.Key_End:
             ur, uc = self._win._doc.workbook.sheet.used_bounds()
-            self.setCurrentCell(max(0, ur - 1), max(0, uc - 1))
+            self._win.move_to(max(0, ur - 1), max(0, uc - 1))
             self.scrollTo(self.currentIndex())
             event.accept()
             return
@@ -807,11 +849,13 @@ class CellTableView(QTableView):
             event.accept()
             return
 
-        # Keys the window owns — let them propagate (palette, vim, clear).
-        if text == ":" or key == Qt.Key.Key_Delete:
-            event.ignore()
-            return
-        if self._vim_on() and text in _VIM_KEYS:
+        # Keys the window owns — let them propagate (clear, and in Normal and
+        # Visual every letter, so one with no command does not start an edit).
+        modified = mods & (Qt.KeyboardModifier.ControlModifier
+                           | Qt.KeyboardModifier.AltModifier
+                           | Qt.KeyboardModifier.MetaModifier)
+        if key == Qt.Key.Key_Delete or (
+                text and not modified and self._win._mode.takes_commands):
             event.ignore()
             return
         super().keyPressEvent(event)

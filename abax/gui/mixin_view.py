@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .modes import Event
 from .theming import apply_theme, theme_for
 
 
@@ -125,6 +126,7 @@ class ViewMixin:
     def set_vim_mode(self, on: bool) -> None:
         self._settings.vim_mode = bool(on)
         self._set_status(f"vim mode: {'on' if on else 'off'}")
+        self.mode_event(Event.VIM_CHANGED)
         self._update_status_cluster()
 
     def toggle_vim_mode(self) -> None:

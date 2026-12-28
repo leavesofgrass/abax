@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from ._qtcompat import (
     QAction,
+    QEvent,
     QKeySequence,
     QLineEdit,
     QMainWindow,
@@ -27,6 +28,7 @@ from .mixin_io import DocumentIOMixin
 from .mixin_navigation import NavigationMixin
 from .mixin_pm import PMMixin
 from .mixin_settings import SettingsMixin
+from .modes import Mode, start_state
 from ..core.reference import to_a1
 
 
@@ -59,6 +61,10 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._macro_registry = registry
         self._theme = None
         self._icon_actions: list = []   # (QAction, glyph name) — re-tinted on theme change
+        self._mode = start_state(
+            bool(getattr(self._settings, "vim_mode", True)),
+            getattr(self._settings, "vim_start_mode", "insert"))
+        self._start_mode_announced = False
         # Pin the icon tint to the theme fg up front so menus/toolbar build with
         # theme-correct glyphs (not the OS palette); apply_current_theme re-tints.
         from . import icons as _icons
@@ -137,9 +143,11 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._formula_bar.textChanged.connect(self._update_arg_hint)
         self._formula_bar.textChanged.connect(self._update_formula_refs)
         self._formula_bar.cursorPositionChanged.connect(lambda *_: self._update_arg_hint())
-        from .completion import FormulaCompleter
+        from .completion import FormulaCompleter, HintSpeaker
 
-        self._completer = FormulaCompleter(self._formula_bar, context=self._completion_context)
+        self._completer = FormulaCompleter(
+            self._formula_bar, context=self._completion_context, window=self)
+        self._hint_speaker = HintSpeaker(self._formula_bar, self)
         formula_row.addWidget(self._formula_bar, 1)
         layout.addLayout(formula_row)
 
@@ -219,13 +227,13 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._progress.setTextVisible(False)
         self._progress.setVisible(False)
         self.statusBar().addPermanentWidget(self._progress)
-        # State cluster on the right: vim mode - theme - saved/unsaved.
+        # State cluster on the right: keyboard mode - theme - saved/unsaved.
         from ._qtcompat import QLabel
 
         self._sb_vim = QLabel("", self)
         self._sb_theme = QLabel("", self)
         self._sb_dirty = QLabel("", self)
-        for w, nm in ((self._sb_vim, "vim mode"), (self._sb_theme, "theme"),
+        for w, nm in ((self._sb_vim, "Mode"), (self._sb_theme, "theme"),
                       (self._sb_dirty, "saved state")):
             w.setAccessibleName(nm)
             w.setStyleSheet("padding:0 8px;")
@@ -792,10 +800,15 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
     # --- window state + status cluster -----------------------------------
 
     def _update_status_cluster(self) -> None:
-        """Refresh the right-side status indicators (vim - theme - saved state)."""
+        """Refresh the right-side status indicators (mode - theme - saved state)."""
         if getattr(self, "_sb_vim", None) is None:
             return
-        self._sb_vim.setText("VIM" if getattr(self._settings, "vim_mode", False) else "INS")
+        vim = getattr(self._settings, "vim_mode", True)
+        mode = self._mode.label + (", vim on" if vim else "")
+        self._sb_vim.setText(mode)
+        # Qt speaks a label's accessible name in place of its text, so the value
+        # has to be the description.
+        self._sb_vim.setAccessibleDescription(mode)
         self._sb_theme.setText(getattr(self._settings, "theme", ""))
         self._sb_dirty.setText("* unsaved" if getattr(self._doc, "dirty", False) else "o saved")
 
@@ -1133,10 +1146,11 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         announcer_for(self).say(msg, kind)
 
     def _update_arg_hint(self, *_) -> None:
-        """Floating tooltip showing the signature + current argument."""
+        """Floating tooltip showing the signature + current argument, also spoken."""
         from ._qtcompat import QToolTip
         from ..core.completion import format_hint, signature_hint
 
+        self._hint_speaker.update()
         text = self._formula_bar.text()
         hint = signature_hint(text, self._formula_bar.cursorPosition())
         if hint is None:
@@ -1147,22 +1161,43 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
 
     # --- keyboard ---------------------------------------------------------
 
+    def changeEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        super().changeEvent(event)
+        # A window that starts in Normal says so, once, when it first becomes
+        # active: before that a screen reader is not listening to it.
+        if (event.type() == QEvent.Type.ActivationChange and self.isActiveWindow()
+                and not self._start_mode_announced):
+            self._start_mode_announced = True
+            if self._mode.mode is Mode.NORMAL:
+                self.announce_mode()
+
     def keyPressEvent(self, event) -> None:
+        # Keys the focused widget did not use. The grid keeps Escape for itself,
+        # so Escape pressed anywhere else never changes the mode.
+        escape = event.key() == Qt.Key.Key_Escape
         if self._formula_bar.hasFocus():
+            if escape:   # cancel, as in a cell: put the cell's own text back
+                self._formula_bar.setText(self._doc.workbook.sheet.get_raw(
+                    max(0, self._table.currentRow()), max(0, self._table.currentColumn())))
+                self._table.setFocus()
+                self._table.set_formula_refs(None)
+                event.accept()
+                return
             super().keyPressEvent(event)
             return
         editing = self._table.state() == self._table.State.EditingState
-        if not editing:
-            # ':' opens the command palette (gnumeric/vim feel); Del clears.
-            if event.text() == ":":
-                self.show_command_palette()
-                event.accept()
-                return
-            if event.key() == Qt.Key.Key_Delete:
-                self._clear_selection()
-                event.accept()
-                return
-        if self.handle_vim_key(event.key(), event.text()):
+        if event.key() == Qt.Key.Key_Delete and not editing:
+            self._clear_selection()
+            event.accept()
+            return
+        if escape and getattr(self._settings, "vim_mode", True):
+            self._table.setFocus()
+            event.accept()
+            return
+        modified = event.modifiers() & (Qt.KeyboardModifier.ControlModifier
+                                        | Qt.KeyboardModifier.AltModifier
+                                        | Qt.KeyboardModifier.MetaModifier)
+        if not modified and self.handle_vim_key(event.text()):
             event.accept()
             return
         super().keyPressEvent(event)
