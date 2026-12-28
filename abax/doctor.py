@@ -16,8 +16,11 @@ returns an exit code — ``0`` when everything checked out, non-zero when a
 probe found a problem worth a human's attention — so scripts and CI can gate
 on it.
 
-The integrator wires the ``doctor`` subparser to call :func:`run_doctor`;
-nothing here imports Qt / Textual / curses, so it stays a fast path.
+Each probe adds :class:`Item` rows to its section; the text and ``--json``
+output are both written from those rows, so they cannot disagree. To add a
+section, write a probe that takes ``add`` and list it in ``_SECTIONS``.
+
+Nothing here imports Qt / Textual / curses, so it stays a fast path.
 """
 
 from __future__ import annotations
@@ -27,6 +30,8 @@ import os
 import platform
 import sys
 import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import _runtime as rt
@@ -37,19 +42,75 @@ OK = 0
 PROBLEM = 1
 
 
-def _write(stream, text: str = "") -> None:
-    """Print one line to *stream*, swallowing any I/O error (a closed pipe must
-    not turn a health report into a crash)."""
-    try:
-        stream.write(text + "\n")
-    except Exception:
-        pass
+@dataclass
+class Item:
+    """One line of the report.
+
+    ``status`` is a word: ``ok``, ``missing``, ``problem``, ``warning``, or
+    ``info`` for a plain fact. ``problem`` makes the exit code non-zero; a
+    missing optional package is not one, a missing folder is.
+    """
+
+    name: str
+    status: str = "info"
+    detail: str = ""
+    problem: bool = False
+
+    def line(self) -> str:
+        if self.status == "info":
+            return f"{self.name}: {self.detail}"
+        return f"{self.status}: {self.name}" + (f", {self.detail}" if self.detail else "")
 
 
-def _section(stream, title: str) -> None:
-    _write(stream)
-    _write(stream, title)
-    _write(stream, "-" * len(title))
+@dataclass
+class Report:
+    """Every section's items, in order."""
+
+    sections: list[tuple[str, list[Item]]] = field(default_factory=list)
+
+    def _names(self, wanted: Callable[[Item], bool]) -> list[str]:
+        return [i.name for _title, items in self.sections for i in items if wanted(i)]
+
+    @property
+    def problems(self) -> list[str]:
+        return self._names(lambda i: i.problem)
+
+    @property
+    def warnings(self) -> list[str]:
+        return self._names(lambda i: i.status == "warning" and not i.problem)
+
+    def summary(self) -> str:
+        """The one line that says whether anything needs attention, and what."""
+        parts = []
+        for word, names in (("problem", self.problems), ("warning", self.warnings)):
+            if names:
+                plural = "" if len(names) == 1 else "s"
+                parts.append(f"{len(names)} {word}{plural}: {', '.join(names)}.")
+        return "Summary: " + (" ".join(parts) or "ok. No problems found.")
+
+    def to_dict(self) -> dict:
+        return {
+            "summary": self.summary(),
+            "ok": not self.problems,
+            "problems": self.problems,
+            "warnings": self.warnings,
+            "sections": [
+                {"title": title,
+                 "items": [{"name": i.name, "status": i.status, "detail": i.detail,
+                            "problem": i.problem} for i in items]}
+                for title, items in self.sections
+            ],
+        }
+
+    def to_text(self) -> str:
+        lines = [self.summary(), "abax doctor: environment health report"]
+        for title, items in self.sections:
+            lines += ["", title, *(f"  {i.line()}" for i in items)]
+        return "\n".join(lines)
+
+
+# What a probe is given to report with: ``add(name, status, detail, problem)``.
+Add = Callable[..., None]
 
 
 def _build_kind() -> str:
@@ -69,75 +130,58 @@ def _build_kind() -> str:
     return "installed package"
 
 
-def _abax_build(stream) -> None:
+def _abax_build(add: Add) -> None:
     """Which abax this is — the first question any bug report has to answer.
 
     Deliberately the opening section: the report was shipped for months without
     the product version anywhere in it, so "attach your doctor output" could not
     establish which release a user was on.
     """
-    _section(stream, "abax")
     try:
         from . import __version__
-        _write(stream, f"  version     : {__version__}")
+        add("version", detail=__version__)
     except Exception:
         # A version that can't be read is itself worth seeing in a bug report.
-        _write(stream, "  version     : (unknown)")
-    try:
-        _write(stream, f"  build       : {_build_kind()}")
-    except Exception:
-        pass
-    try:
-        _write(stream, f"  location    : {Path(__file__).resolve().parent}")
-    except Exception:
-        pass
+        add("version", detail="(unknown)")
+    add("build", detail=_build_kind())
+    add("location", detail=Path(__file__).resolve().parent)
 
 
-def _python_and_platform(stream) -> None:
+def _python_and_platform(add: Add) -> None:
     """Python version + interpreter + OS/arch."""
-    _section(stream, "Python & platform")
     try:
-        _write(stream, f"  python      : {platform.python_version()} "
-                       f"({platform.python_implementation()})")
+        add("python", detail=f"{platform.python_version()} "
+                             f"({platform.python_implementation()})")
     except Exception:
-        _write(stream, f"  python      : {sys.version.split()[0]}")
-    _write(stream, f"  executable  : {sys.executable or '(unknown)'}")
+        add("python", detail=sys.version.split()[0])
+    add("executable", detail=sys.executable or "(unknown)")
     try:
-        _write(stream, f"  platform    : {platform.platform()}")
+        add("platform", detail=platform.platform())
     except Exception:
-        _write(stream, f"  platform    : {sys.platform}")
-    try:
-        _write(stream, f"  machine     : {platform.machine() or '(unknown)'}")
-    except Exception:
-        pass
+        add("platform", detail=sys.platform)
+    add("machine", detail=platform.machine() or "(unknown)")
 
 
-def _dependency_matrix(stream) -> int:
+def _dependency_matrix(add: Add) -> None:
     """The optional-dependency matrix, reusing :mod:`abax.diagnostics`.
 
-    Returns the count of missing packages (informational — a missing optional
-    dep is not itself a doctor failure, since each has a graceful fallback).
+    A missing optional package is not a problem: each has a fallback.
     """
-    _section(stream, "Optional dependencies")
-    missing = 0
     try:
         from .diagnostics import OPTIONAL_DEPENDENCIES
 
-        width = max((len(n) for n in OPTIONAL_DEPENDENCIES), default=0)
-        for name, info in OPTIONAL_DEPENDENCIES.items():
-            available = bool(info.get("available"))
-            if available:
-                _write(stream, f"  [OK] {name.ljust(width)}  available")
-            else:
-                missing += 1
-                _write(stream, f"  [--] {name.ljust(width)}  "
-                               f"missing (fallback: {info.get('fallback', 'n/a')})")
-        present = len(OPTIONAL_DEPENDENCIES) - missing
-        _write(stream, f"  {present}/{len(OPTIONAL_DEPENDENCIES)} optional "
-                       "packages present (run 'abax deps' to fetch the rest)")
+        rows = [(name, bool(info.get("available")), info.get("fallback", "n/a"))
+                for name, info in OPTIONAL_DEPENDENCIES.items()]
     except Exception as exc:  # noqa: BLE001 - never let the report die here
-        _write(stream, f"  (could not read dependency matrix: {exc!r})")
-    return missing
+        add("optional packages", "warning", f"could not read dependency matrix: {exc!r}")
+        return
+    present = sum(available for _name, available, _fallback in rows)
+    add("present", detail=f"{present} of {len(rows)} (run 'abax deps' to fetch the rest)")
+    for name, available, fallback in rows:
+        if available:
+            add(name, "ok")
+        else:
+            add(name, "missing", f"fallback: {fallback}")
 
 
 def _read_isolation_level() -> str:
@@ -171,53 +215,52 @@ def _sandbox_selftest(confinement) -> str:
             escaped = sandbox._can_write_outside(scratch)
         if escaped is None:
             return "filesystem writes are already restricted in this process"
-        return "probe OK (this process is unconfined, as expected for a report)"
+        return "ok, this process is unconfined, as expected for a report"
     except Exception as exc:  # noqa: BLE001
-        return f"self-test probe unavailable: {exc!r}"
+        return f"probe unavailable: {exc!r}"
 
 
-def _code_isolation(stream) -> None:
+def _code_isolation(add: Add) -> None:
     """Active isolation level + which OS confinement is selected/available."""
-    _section(stream, "Code isolation & sandbox")
     level = _read_isolation_level()
     _labels = {
-        "off": "in-process (no worker, no limits — not a security boundary)",
-        "isolated": "out-of-process worker + resource limits (crash isolation)",
-        "strict": "out-of-process worker + OS confinement (fail-closed boundary)",
+        "off": "in-process, no worker, no limits, not a security boundary",
+        "isolated": "out-of-process worker and resource limits, crash isolation",
+        "strict": "out-of-process worker and OS confinement, fail-closed boundary",
     }
-    _write(stream, f"  level       : {level} — {_labels.get(level, 'unknown level')}")
+    add("level", detail=f"{level} ({_labels.get(level, 'unknown level')})")
 
     confinement = None
+    available = False
     try:
         from . import sandbox
 
         confinement = sandbox.select_confinement()
     except Exception as exc:  # noqa: BLE001
-        _write(stream, f"  confinement : (selection failed: {exc!r})")
+        add("confinement", "warning", f"selection failed: {exc!r}")
 
     if confinement is not None:
         try:
             name = getattr(confinement, "name", "?")
             available = bool(confinement.available())
         except Exception as exc:  # noqa: BLE001
-            name, available = "?", False
-            _write(stream, f"  confinement : probe error ({exc!r})")
+            add("confinement", "warning", f"probe error: {exc!r}")
         else:
-            _write(stream, f"  confinement : {name} "
-                           f"({'available' if available else 'not available'})")
+            add("confinement",
+                detail=f"{name} ({'available' if available else 'not available'})")
         try:
-            _write(stream, f"  detail      : {confinement.describe()}")
+            add("confinement detail", detail=confinement.describe())
         except Exception:
             pass
 
-        # If the user has (or wants) strict mode but nothing confines here, that
-        # is a real, actionable problem — surface it prominently.
-        if level == "strict" and not available:
-            _write(stream, "  WARNING     : strict isolation is selected but no OS "
-                           "confinement is available here; code execution will "
-                           "refuse to run (fail-closed).")
+    # Strict mode with nothing to confine it means no code runs at all: a real,
+    # actionable problem.
+    if level == "strict" and not available:
+        add("strict isolation", "problem",
+            "no OS confinement is available here, so code will refuse to run",
+            problem=True)
 
-    _write(stream, f"  self-test   : {_sandbox_selftest(confinement)}")
+    add("self-test", detail=_sandbox_selftest(confinement))
 
 
 def _runtime_dirs() -> "list[tuple[str, Path]]":
@@ -252,11 +295,11 @@ def _probe_writable(path: Path) -> str:
     """
     try:
         if not path.exists():
-            return "MISSING (will be created on next launch)"
+            return "missing, will be created on next launch"
         if not path.is_dir():
-            return "NOT A DIRECTORY"
+            return "not a folder"
     except OSError as exc:
-        return f"unstat-able ({exc.__class__.__name__})"
+        return f"cannot be checked, {exc.__class__.__name__}"
     try:
         # ``tempfile`` picks a unique name and cleans up, so concurrent doctors
         # don't collide and nothing is left behind.
@@ -265,57 +308,52 @@ def _probe_writable(path: Path) -> str:
         os.remove(probe)
         return "writable"
     except OSError as exc:
-        return f"NOT writable ({exc.__class__.__name__})"
+        return f"not writable, {exc.__class__.__name__}"
     except Exception as exc:  # noqa: BLE001
-        return f"probe error ({exc!r})"
+        return f"probe error, {exc!r}"
 
 
-def _runtime_directories(stream) -> int:
-    """Report each runtime dir + whether it is writable. Returns the count of
-    dirs that are not currently writable (each counts as a problem)."""
-    _section(stream, "Runtime directories")
-    problems = 0
+def _runtime_directories(add: Add) -> None:
+    """Report each runtime dir + whether it is writable (if not, a problem)."""
     dirs = _runtime_dirs()
     if not dirs:
-        _write(stream, "  (no runtime directories exposed by abax._runtime)")
-        return problems
-    width = max(len(label) for label, _ in dirs)
+        add("folders", detail="none exposed by abax._runtime")
     for label, path in dirs:
-        status = _probe_writable(path)
-        if status != "writable":
-            problems += 1
-        _write(stream, f"  {label.ljust(width)} : {path}")
-        _write(stream, f"  {' '.ljust(width)}   -> {status}")
-    return problems
+        state = _probe_writable(path)
+        if state == "writable":
+            add(f"{label} folder", "ok", f"writable, {path}")
+        else:
+            status = "missing" if state.startswith("missing") else "problem"
+            detail = state.removeprefix("missing, ")
+            add(f"{label} folder", status, f"{detail}, {path}", problem=True)
 
 
-def _settings_health(stream) -> int:
-    """Whether ``settings.json`` exists and parses. Returns 1 if it exists but
-    cannot be parsed (a real problem); 0 if it parses or is simply absent (the
-    app writes defaults on first run, so 'missing' is fine)."""
-    _section(stream, "Settings")
+def _settings_health(add: Add) -> None:
+    """Whether ``settings.json`` exists and parses. A file that exists but cannot
+    be read is a problem; an absent one is fine (the app writes defaults on first
+    run)."""
     path = rt.CONFIG_DIR / "settings.json"
-    _write(stream, f"  file        : {path}")
+    add("file", detail=path)
+
+    def bad(detail: str) -> None:
+        add("settings", "problem", detail, problem=True)
+
     try:
         exists = path.exists()
     except OSError as exc:
-        _write(stream, f"  status      : cannot stat ({exc.__class__.__name__})")
-        return PROBLEM
+        return bad(f"cannot be checked, {exc.__class__.__name__}")
     if not exists:
-        _write(stream, "  status      : absent (defaults will be written on first run)")
-        return OK
+        return add("settings", "ok", "absent, defaults will be written on first run")
     # Parse the raw JSON directly so we detect corruption even under the msgspec
     # backend (whose loader silently falls back to defaults on a bad file).
     try:
         raw = path.read_bytes()
     except OSError as exc:
-        _write(stream, f"  status      : unreadable ({exc.__class__.__name__})")
-        return PROBLEM
+        return bad(f"unreadable, {exc.__class__.__name__}")
     try:
         json.loads(raw.decode("utf-8"))
     except Exception as exc:  # noqa: BLE001 - JSON/Unicode/anything = corrupt
-        _write(stream, f"  status      : PRESENT but does NOT parse ({exc.__class__.__name__})")
-        return PROBLEM
+        return bad(f"present but does not parse, {exc.__class__.__name__}")
     # It is valid JSON; confirm the typed loader accepts it too.
     try:
         from .settings import load_settings
@@ -323,72 +361,61 @@ def _settings_health(stream) -> int:
         s = load_settings(path)
         level = getattr(s, "code_isolation", "?")
         theme = getattr(s, "theme", "?")
-        _write(stream, f"  status      : parses OK (theme={theme}, isolation={level})")
+        add("settings", "ok", f"parses, theme={theme}, isolation={level}")
     except Exception as exc:  # noqa: BLE001
-        _write(stream, f"  status      : JSON valid but load_settings failed ({exc!r})")
-        return PROBLEM
-    return OK
+        bad(f"JSON valid but load_settings failed: {exc!r}")
 
 
-def run_doctor(stream=None) -> int:
+# Title, probe, and whether the probe itself breaking counts as a problem.
+_SECTIONS: tuple[tuple[str, Callable[[Add], None], bool], ...] = (
+    ("abax", _abax_build, False),
+    ("Python & platform", _python_and_platform, False),
+    ("Optional dependencies", _dependency_matrix, False),
+    ("Code isolation & sandbox", _code_isolation, False),
+    ("Runtime directories", _runtime_directories, True),
+    ("Settings", _settings_health, True),
+)
+
+
+def collect_report() -> Report:
+    """Run every probe. Each is guarded, so one failure cannot end the report."""
+    report = Report()
+    for title, probe, matters in _SECTIONS:
+        items: list[Item] = []
+
+        def add(name: str, status: str = "info", detail: object = "",
+                problem: bool = False, _items: list[Item] = items) -> None:
+            _items.append(Item(name, status, " ".join(str(detail).split()), problem))
+
+        try:
+            probe(add)
+        except Exception as exc:  # noqa: BLE001
+            add(f"{title} probe", "problem" if matters else "warning",
+                f"failed: {exc!r}", problem=matters)
+        report.sections.append((title, items))
+    return report
+
+
+def run_doctor(stream=None, *, json_output: bool = False) -> int:
     """Print an aggregated environment health report to *stream*.
 
-    *stream* defaults to :data:`sys.stdout`. Returns ``0`` when every probe was
-    happy, or a non-zero exit code when a probe reported a problem (an
-    unwritable runtime directory, an unparseable ``settings.json``, or strict
-    isolation selected with no confinement available). Never raises: each
-    section is independently guarded, so even a wholly broken environment yields
-    a report rather than a traceback.
+    *stream* defaults to :data:`sys.stdout`; ``json_output`` writes the same
+    report as JSON. Returns ``0`` when every probe was happy, or a non-zero exit
+    code when one reported a problem (an unwritable runtime directory, an
+    unparseable ``settings.json``, or strict isolation selected with no
+    confinement available). Never raises: each section is independently guarded,
+    so even a wholly broken environment yields a report rather than a traceback.
     """
     if stream is None:
         stream = sys.stdout
-
-    _write(stream, "abax doctor — environment health report")
-    _write(stream, "=" * 39)
-
-    exit_code = OK
-
-    # Each section is guarded so one failure can't abort the rest of the report.
-    try:
-        _abax_build(stream)
-    except Exception as exc:  # noqa: BLE001
-        _write(stream, f"  (abax build probe failed: {exc!r})")
-
-    try:
-        _python_and_platform(stream)
-    except Exception as exc:  # noqa: BLE001
-        _write(stream, f"  (python/platform probe failed: {exc!r})")
-
-    try:
-        _dependency_matrix(stream)  # missing deps are informational, not failures
-    except Exception as exc:  # noqa: BLE001
-        _write(stream, f"  (dependency probe failed: {exc!r})")
-
-    try:
-        _code_isolation(stream)
-    except Exception as exc:  # noqa: BLE001
-        _write(stream, f"  (isolation probe failed: {exc!r})")
-
-    try:
-        if _runtime_directories(stream):
-            exit_code = PROBLEM
-    except Exception as exc:  # noqa: BLE001
-        _write(stream, f"  (runtime-directory probe failed: {exc!r})")
-        exit_code = PROBLEM
-
-    try:
-        if _settings_health(stream):
-            exit_code = PROBLEM
-    except Exception as exc:  # noqa: BLE001
-        _write(stream, f"  (settings probe failed: {exc!r})")
-        exit_code = PROBLEM
-
-    _write(stream)
-    if exit_code == OK:
-        _write(stream, "Summary: OK — no problems detected.")
-    else:
-        _write(stream, "Summary: problems detected (see lines flagged above).")
-    return exit_code
+    report = collect_report()
+    text = json.dumps(report.to_dict(), indent=2) if json_output else report.to_text()
+    for line in text.split("\n"):
+        try:
+            stream.write(line + "\n")
+        except Exception:  # a closed pipe or an odd encoding costs a line, not the report
+            pass
+    return PROBLEM if report.problems else OK
 
 
 if __name__ == "__main__":  # pragma: no cover - manual invocation convenience

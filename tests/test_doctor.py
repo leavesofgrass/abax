@@ -66,7 +66,7 @@ def test_returns_zero_and_emits_key_sections(monkeypatch, tmp_path):
     assert "confinement" in out      # sandbox confinement line
     assert "config" in out           # a runtime dir label
     assert "writable" in out         # the temp dirs probe as writable
-    assert "Summary: OK" in out
+    assert "Summary: ok" in out
 
 
 def test_reports_the_abax_version(monkeypatch, tmp_path):
@@ -141,9 +141,9 @@ def test_missing_directory_is_reported_not_crashed(monkeypatch, tmp_path):
 
     code, out = _run(monkeypatch, tmp_path, CACHE_DIR=missing, skip_mkdir=("CACHE_DIR",))
     assert code != 0
-    assert "MISSING" in out
+    assert "missing: cache folder" in out
     # The rest of the report still rendered.
-    assert "Summary: problems detected" in out
+    assert "Summary: 1 problem" in out
     assert "Python & platform" in out
 
 
@@ -155,7 +155,7 @@ def test_broken_settings_json_is_reported_not_crashed(monkeypatch, tmp_path):
 
     code, out = _run(monkeypatch, tmp_path, CONFIG_DIR=config)
     assert code != 0
-    assert "does NOT parse" in out
+    assert "does not parse" in out
 
 
 def test_absent_settings_is_ok(monkeypatch, tmp_path):
@@ -204,7 +204,7 @@ def test_survives_broken_dependency_matrix(monkeypatch, tmp_path):
 
 
 def test_strict_without_confinement_warns(monkeypatch, tmp_path):
-    """Strict isolation selected + no available confinement -> a WARNING line."""
+    """Strict isolation selected + no available confinement -> a problem line."""
     from abax import sandbox
 
     monkeypatch.setattr(doctor, "_read_isolation_level", lambda: "strict")
@@ -222,7 +222,7 @@ def test_strict_without_confinement_warns(monkeypatch, tmp_path):
 
     code, out = _run(monkeypatch, tmp_path)
     assert isinstance(code, int)
-    assert "WARNING" in out
+    assert "problem: strict isolation" in out
     assert "strict" in out
 
 
@@ -232,11 +232,11 @@ def test_writable_probe_classifies_states(tmp_path):
     good.mkdir()
     assert doctor._probe_writable(good) == "writable"
 
-    assert "MISSING" in doctor._probe_writable(tmp_path / "nope")
+    assert "missing" in doctor._probe_writable(tmp_path / "nope")
 
     a_file = tmp_path / "afile"
     a_file.write_text("x", encoding="utf-8")
-    assert "NOT A DIRECTORY" in doctor._probe_writable(a_file)
+    assert "not a folder" in doctor._probe_writable(a_file)
 
 
 def test_run_doctor_never_raises_even_fully_broken(monkeypatch, tmp_path):

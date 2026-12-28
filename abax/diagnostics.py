@@ -145,12 +145,9 @@ OPTIONAL_DEPENDENCIES = {
 
 
 def format_deps() -> str:
-    lines = [f"abax optional dependencies (Python {rt.PY_VERSION.major}.{rt.PY_VERSION.minor}):", ""]
-    width = max(len(n) for n in OPTIONAL_DEPENDENCIES)
-    for name, info in OPTIONAL_DEPENDENCIES.items():
-        mark = "OK " if info["available"] else "-- "
-        status = "available" if info["available"] else f"missing  (fallback: {info['fallback']})"
-        lines.append(f"  [{mark}] {name.ljust(width)}  {status}")
+    """The ``--deps`` report: the counts first, then one line per dependency."""
+    rows = [(name, bool(info["available"]), info["fallback"])
+            for name, info in OPTIONAL_DEPENDENCIES.items()]
     # External tool (not a Python package): pandoc for LaTeX → MathML equations.
     try:
         from .core import pandoc as _pandoc
@@ -158,9 +155,7 @@ def format_deps() -> str:
         has_pandoc = _pandoc.available()
     except Exception:
         has_pandoc = False
-    pmark = "OK " if has_pandoc else "-- "
-    pstat = "available" if has_pandoc else "missing  (fallback: built-in subset MathML)"
-    lines.append(f"  [{pmark}] {'pandoc'.ljust(width)}  {pstat}")
+    rows.append(("pandoc", has_pandoc, "built-in subset MathML"))
     # True PTY terminal: pywinpty (Windows) / os.openpty (POSIX) + pyte.
     try:
         from .core.ptyterm import pty_available
@@ -168,9 +163,13 @@ def format_deps() -> str:
         has_pty = pty_available()
     except Exception:
         has_pty = False
-    ptymark = "OK " if has_pty else "-- "
-    ptystat = "available" if has_pty else "missing  (fallback: line-oriented terminal)"
-    lines.append(f"  [{ptymark}] {'PTY (pyte)'.ljust(width)}  {ptystat}  (true terminal)")
+    rows.append(("PTY (pyte), true terminal", has_pty, "line-oriented terminal"))
+
+    present = sum(ok for _name, ok, _fallback in rows)
+    lines = [f"abax optional dependencies: {present} ok, {len(rows) - present} missing "
+             f"(Python {rt.PY_VERSION.major}.{rt.PY_VERSION.minor})", ""]
+    lines.extend(f"  ok: {name}" if ok else f"  missing: {name}, fallback: {fallback}"
+                 for name, ok, fallback in rows)
     lines.append("")
     try:
         from . import autodeps
