@@ -321,4 +321,4 @@ def test_cli_profile_missing_file_errors(capsys):
 
     rc = main(["profile", "does_not_exist.abax"])
     assert rc == 2
-    assert "cannot open" in capsys.readouterr().err
+    assert "file not found" in capsys.readouterr().err

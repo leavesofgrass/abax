@@ -290,10 +290,10 @@ def slowest(workbook, n: int = 10) -> list[CellTiming]:
 
 
 def _truncate(text: str, width: int) -> str:
-    """Collapse whitespace and cap ``text`` to ``width`` chars with an ellipsis."""
+    """Collapse whitespace and cap ``text`` to ``width`` chars, ending in dots."""
     text = " ".join(text.split())
     if len(text) > width:
-        return text[: width - 1] + "…"
+        return text[: width - 3] + "..."
     return text
 
 
@@ -309,11 +309,10 @@ def format_report(timings: list[CellTiming], limit: int = 20) -> str:
 
     refs = [t.ref for t in rows]
     ref_w = max(4, *(len(r) for r in refs))
-    header = f"{'#':>3}  {'Cell':<{ref_w}}  {'Time (ms)':>10}  Formula"
-    lines = [header, "-" * len(header)]
+    lines = [f"{'Rank':>4}  {'Cell':<{ref_w}}  {'Time (ms)':>10}  Formula"]
     for rank, t in enumerate(rows, start=1):
         lines.append(
-            f"{rank:>3}  {t.ref:<{ref_w}}  {t.ms:>10.4f}  {_truncate(t.formula, 50)}"
+            f"{rank:>4}  {t.ref:<{ref_w}}  {t.ms:>10.4f}  {_truncate(t.formula, 50)}"
         )
     return "\n".join(lines)
 
