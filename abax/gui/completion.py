@@ -5,6 +5,11 @@ popup completes the *current function token* (not the whole field) and includes
 user-defined functions. The completion logic itself is the tested core; this is
 the thin Qt adapter.
 
+**Spoken.** Focus stays in the field while the list is open, so a screen reader
+does not follow the highlight by itself; the highlighted candidate is announced
+instead. :class:`HintSpeaker` does the same for the argument hint, which is
+otherwise only a tooltip.
+
 **Tab accepts.** While the popup is open, Tab (and Enter, via QCompleter's own
 handling) inserts the highlighted candidate — an event filter on both the line
 edit and the popup catches Tab before it moves focus.
@@ -13,6 +18,57 @@ edit and the popup catches Tab before it moves focus.
 from __future__ import annotations
 
 from ._qtcompat import QCompleter, QEvent, QObject, QStringListModel, Qt
+from .announce import RESULT, announcer_for
+
+
+def _say(window, text: str) -> None:
+    """Speak ``text``; it is on screen already, so the status bar is left alone."""
+    announcer_for(window).say(text, RESULT, show=lambda _text: None)
+
+
+def _parameter_words(param: str) -> str:
+    """``"[z0=50]"`` as ``"z0, default 50"``: a signature's symbols, in words."""
+    name, _, default = param.strip("[] ").partition("=")
+    name = " ".join(name.replace("_", " ").replace("|", " or ").split())
+    if not name.strip(".…"):
+        return "more values"
+    if default:
+        return name + ", default " + default.strip('" ')
+    return f"{name}, optional" if "[" in param or "]" in param else name
+
+
+def spoken_hint(hint: dict) -> str:
+    """The argument being typed, first, then its place in the call."""
+    place = f"argument {hint['arg_index'] + 1} of {hint['name']}"
+    params = hint["params"]
+    if not params:
+        return place
+    param = params[min(hint["arg_index"], len(params) - 1)]
+    return f"{_parameter_words(param)}, {place}"
+
+
+class HintSpeaker:
+    """Speaks a field's argument hint once each time the argument changes."""
+
+    def __init__(self, line_edit, window) -> None:
+        self._le = line_edit
+        self._win = window
+        self._told: tuple[str, int] | None = None
+
+    def update(self) -> None:
+        """Call whenever the text or the cursor moved."""
+        from ..core.completion import signature_hint
+
+        text = self._le.text()
+        hint = (signature_hint(text, self._le.cursorPosition())
+                if text.startswith("=") else None)
+        at = (hint["name"], hint["arg_index"]) if hint else None
+        # The formula bar's text also changes as the cursor walks the grid.
+        if at == self._told or not self._le.hasFocus():
+            return
+        self._told = at
+        if hint:
+            _say(self._win, spoken_hint(hint))
 
 
 class FormulaCompleter(QObject):
@@ -20,13 +76,15 @@ class FormulaCompleter(QObject):
 
     ``context`` is an optional zero-arg callable returning ``(names, sheets)`` —
     the workbook's defined names and sheet names — so completion offers those
-    alongside function names.
+    alongside function names. ``window`` is the main window, whose announcer
+    speaks the highlighted candidate; without it nothing is spoken.
     """
 
-    def __init__(self, line_edit, context=None) -> None:
+    def __init__(self, line_edit, context=None, window=None) -> None:
         super().__init__(line_edit)
         self._le = line_edit
         self._context = context
+        self._win = window
         self._completer = QCompleter([], line_edit)
         self._completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         self._completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
@@ -75,9 +133,17 @@ class FormulaCompleter(QObject):
         if not self._popup_wired:
             # First completion for this field: the popup now has to exist —
             # create it once and give it the Tab-accept filter.
-            self._completer.popup().installEventFilter(self)
+            popup = self._completer.popup()
+            popup.setAccessibleName("Suggestions")
+            popup.installEventFilter(self)
+            popup.selectionModel().currentChanged.connect(self._announce_active)
             self._popup_wired = True
         self._completer.complete()
+
+    def _announce_active(self, current, _previous=None) -> None:
+        if self._win is not None and current.isValid():
+            _say(self._win, f"{current.data()}, {current.row() + 1} of "
+                            f"{current.model().rowCount()}")
 
     def _insert(self, name: str) -> None:
         from ..core.completion import apply_completion
