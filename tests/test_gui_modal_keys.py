@@ -227,7 +227,9 @@ def test_letters_typed_in_an_editor_opened_from_normal_are_text(rig):
 def test_an_editor_that_vanished_does_not_leave_the_mode_stuck(rig):
     rig.escape()
     rig.press(key=Key.Key_F2)
-    rig.grid.reset()                           # drops the editor, closes nothing
+    rig.win._model.beginResetModel()           # Qt drops the editor and says nothing
+    rig.win._model.endResetModel()
+    assert rig.win._mode.editing and rig.editor() is None
     rig.grid.setCurrentCell(0, 0)
     rig.press("j")
     assert rig.cell() == (1, 0)
@@ -292,10 +294,9 @@ def test_v_toggles_visual(rig):
 def test_starting_in_normal_is_announced_once(make):
     rig = make(vim_start_mode="normal")
     assert rig.posted == [("Normal mode", True)]
-    rig.win.hide()
-    rig.win.show()
-    rig.win.activateWindow()
-    rig.app.processEvents()
+    # Coming back to the window, which the offscreen platform cannot act out.
+    assert rig.win.isActiveWindow()
+    QApplication.sendEvent(rig.win, QEvent(QEvent.Type.ActivationChange))
     assert rig.words() == ["Normal mode"]
     rig.press("j")
     assert rig.cell() == (1, 0)
