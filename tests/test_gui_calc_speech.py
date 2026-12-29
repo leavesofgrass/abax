@@ -322,6 +322,8 @@ def test_the_key_buttons_draw_nothing(win):
     # They are for a screen reader; the painted keys are the picture.
     for face in (_hp(win), TIFaceplate(win)):
         face.resize(400, 400)
+        for b in face.findChildren(QPushButton):
+            b.show()                              # or the picture leaves them out
         shown = face.grab().toImage()
         for b in face.findChildren(QPushButton):
             assert not b.geometry().isEmpty()
