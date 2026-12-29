@@ -12,6 +12,8 @@ module keeps it *dual-surface* so it renders everywhere abax runs:
 * **Crisp vector in the GUI.** :meth:`Sparkline.to_svg` returns a self-contained
   ``<svg>`` the grid delegate can paint with ``QSvgRenderer`` for a sharp inline
   chart, degrading to the unicode text when SVG rendering is unavailable.
+* **Words for a screen reader.** :meth:`Sparkline.describe` gives a summary, a
+  long description and a table; the SVG carries the first two.
 
 The value is produced by the ``SPARKLINE(range, [type], [color])`` formula
 (:func:`_sparkline`); :func:`register` merges it into the engine's function
@@ -26,6 +28,13 @@ from typing import Any
 
 from .errors import CellError, is_error
 from .functions.helpers import _arg, _numbers_checked, _text
+from .science.chartdesc import (
+    SUMMARY_CELLS,
+    Description,
+    Table,
+    describe,
+    from_series,
+)
 
 # The eight-step block ramp used for "line"/"bar" text sparklines: lowest value
 # maps to ``▁`` (index 0) and highest to ``█`` (index 7).
@@ -36,11 +45,12 @@ _RAMP = "▁▂▃▄▅▆▇█"
 _WIN, _LOSS, _ZERO = "▀", "▄", "·"
 
 # Default chart colours (shared hex vocabulary with core.science.chartsvg).
+# Up and down are told apart by position first, above or below the mid line.
 _LINE_COLOR = "#1565c0"
-_MARKER_COLOR = "#c62828"
-_UP_COLOR = "#2e7d32"
-_DOWN_COLOR = "#c62828"
+_UP_COLOR = "#1565c0"
+_DOWN_COLOR = "#c96a00"
 _ZERO_COLOR = "#9e9e9e"
+_MAX_DOWNS = 12         # falls named one by one in a win-loss description
 
 # Accepted ``type`` spellings -> canonical kind. "column" is Excel's name for a
 # vertical-bar sparkline; we treat it as an alias of "bar".
@@ -132,6 +142,15 @@ class Sparkline:
     def __hash__(self) -> int:
         return hash((tuple(self.values), self.kind, self.color))
 
+    # --- words -------------------------------------------------------------
+
+    def describe(self) -> Description:
+        """The sparkline as a 40-character summary, a long text and a table."""
+        if self.kind == "winloss":
+            return _describe_winloss(self.values)
+        kind = "bar" if self.kind == "bar" else "sparkline"
+        return describe(from_series([("", self.values)], kind=kind))
+
     # --- SVG rendering -----------------------------------------------------
 
     def to_svg(self, width: int = 120, height: int = 24) -> str:
@@ -142,14 +161,37 @@ class Sparkline:
         ``"winloss"`` are rendered here as small ``<rect>`` charts with a zero
         baseline.
         """
-        if self.kind == "bar":
-            return _bar_svg(self.values, width, height, self.color or _LINE_COLOR)
-        if self.kind == "winloss":
-            return _winloss_svg(self.values, width, height)
-        # "line" — reuse the existing standalone sparkline generator.
-        from .science.chartsvg import sparkline_svg
+        from .science.chartsvg import finish_svg, sparkline_svg
 
-        return sparkline_svg(self.values, width=width, height=height)
+        if self.kind == "line":  # reuse the existing standalone generator
+            return sparkline_svg(self.values, width=width, height=height)
+        if self.kind == "bar":
+            parts = _bar_parts(self.values, width, height, self.color or _LINE_COLOR)
+        else:
+            parts = _winloss_parts(self.values, width, height)
+        words = self.describe()
+        return finish_svg(parts, words.summary, words.long)
+
+
+def _describe_winloss(values: list[float]) -> Description:
+    results = ["up" if v > 0 else "down" if v < 0 else "zero" for v in values
+               if math.isfinite(v)]
+    table = Table(("Position", "Result"), tuple(enumerate(results, start=1)))
+    if not results:
+        return Description("No data, win-loss sparkline",
+                           "Win-loss sparkline.\nNo data to plot.", table)
+    counts = ", ".join(f"{results.count(word)} {word}" for word in ("up", "down", "zero")
+                       if word in results)
+    n = len(results)
+    lines = [f"Win-loss sparkline, {n} {'value' if n == 1 else 'values'}.", f"{counts}."]
+    downs = [str(i) for i, word in enumerate(results, start=1) if word == "down"]
+    if downs:
+        more = len(downs) - _MAX_DOWNS
+        said = ", ".join(downs[:_MAX_DOWNS]) + (f" and {more} more" if more > 0 else "")
+        lines.append(f"Down at {'position' if len(downs) == 1 else 'positions'} {said}.")
+    summary = f"Win-loss, {counts}"
+    return Description(summary if len(summary) <= SUMMARY_CELLS else f"Win-loss, {n} values",
+                       "\n".join(lines), table)
 
 
 def _svg_open(width: int, height: int) -> str:
@@ -157,14 +199,13 @@ def _svg_open(width: int, height: int) -> str:
             f'height="{height}" viewBox="0 0 {width} {height}">')
 
 
-def _bar_svg(values: list[float], width: int, height: int, color: str) -> str:
+def _bar_parts(values: list[float], width: int, height: int, color: str) -> list[str]:
     """Vertical-bar sparkline over a zero baseline (negatives drop below it)."""
     parts = [_svg_open(width, height)]
     vals = [float(v) for v in values if math.isfinite(v)]
     n = len(vals)
     if n == 0:
-        parts.append("</svg>")
-        return "\n".join(parts)
+        return parts
 
     pad = 2.0
     lo = min(0.0, min(vals))
@@ -188,18 +229,16 @@ def _bar_svg(values: list[float], width: int, height: int, color: str) -> str:
             bh = 0.75
         parts.append(f'<rect x="{cx - bw / 2.0:.2f}" y="{top:.2f}" '
                      f'width="{bw:.2f}" height="{bh:.2f}" fill="{color}"/>')
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return parts
 
 
-def _winloss_svg(values: list[float], width: int, height: int) -> str:
-    """Win/loss sparkline: equal-size up (green) / down (red) blocks about a mid line."""
+def _winloss_parts(values: list[float], width: int, height: int) -> list[str]:
+    """Win/loss sparkline: equal-size blocks above (up) or below (down) a mid line."""
     parts = [_svg_open(width, height)]
     vals = [float(v) for v in values if math.isfinite(v)]
     n = len(vals)
     if n == 0:
-        parts.append("</svg>")
-        return "\n".join(parts)
+        return parts
 
     pad = 2.0
     mid = height / 2.0
@@ -220,8 +259,7 @@ def _winloss_svg(values: list[float], width: int, height: int) -> str:
         else:
             parts.append(f'<rect x="{x:.2f}" y="{mid - 0.75:.2f}" '
                          f'width="{bw:.2f}" height="1.5" fill="{_ZERO_COLOR}"/>')
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return parts
 
 
 # --- formula ---------------------------------------------------------------

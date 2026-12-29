@@ -5,22 +5,112 @@ string: a bordered plot area, X and Y axes with tick marks plus numeric tick
 labels, an optional title, and (for :func:`line_svg`) a legend. Colours are hex,
 all inserted text is escaped. Companion to :mod:`abax.core.science.antenna`'s
 ``polar_svg`` — same standalone, exportable style, but Cartesian.
+
+Every chart can be read without seeing it. The root ``<svg>`` carries the
+40-character summary as its title and the long description from
+:mod:`abax.core.science.chartdesc`. Each function describes its own data, or
+takes ``description``, a :class:`~abax.core.science.chartdesc.ChartDesc` that
+knows more (axis labels, units, values missing from the source).
+
+Color is never the only signal: overlaid series also differ by dash pattern,
+and past six series by marker shape.
 """
 
 from __future__ import annotations
 
 import math
+import re
+from dataclasses import replace
 
-# A small, distinct palette cycled for overlaid line series.
-_PALETTE = (
-    "#1565c0", "#c62828", "#2e7d32", "#f9a825",
-    "#6a1b9a", "#00838f", "#ef6c00", "#4e342e",
-)
+from .chartdesc import Axis, ChartDesc, Description, _text, describe, from_chart_data
+from .svgaccess import make_accessible
+
+# Blue, orange and dark gray first, then a second shade of each. No red and no
+# green, so the common kinds of color blindness still tell neighbors apart.
+_PALETTE = ("#1565c0", "#c96a00", "#424242", "#4a90d9", "#8a4b00", "#7a7a7a")
+_DASHES = ("", "8,4", "2,3", "10,3,2,3", "16,5", "5,2,1,2,1,2")
+_MARKERS = ("", "circle", "square", "triangle", "diamond", "cross")
+_MAX_MARKS = 12         # markers drawn along one series
 _TICKS = 5
+
+# What XML 1.0 cannot hold, even escaped.
+_NOT_XML = re.compile(r"[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\U00010000-\U0010FFFF]")
 
 
 def _svg_escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def finish_svg(parts: list, summary: str, long: str) -> str:
+    """Close the root element and give it its spoken title and description."""
+    svg, summary, long = (_NOT_XML.sub("", t)
+                          for t in ("\n".join([*parts, "</svg>"]), summary, long))
+    return make_accessible(svg, " ".join(summary.split()), long)
+
+
+def chart_words(chart: ChartDesc) -> Description:
+    """:func:`describe`, with the right unit on the values.
+
+    Along the Y axis of a histogram, a cumulative plot or a heatmap run counts
+    or rows, not the values, so its unit must not be read out after a value.
+    The first two have the values along X.
+    """
+    d = describe(chart)
+    kind = chart.kind.strip().lower()
+    if kind not in ("histogram", "ecdf", "heatmap"):
+        return d
+    unit = "" if kind == "heatmap" else chart.x_axis.unit
+    values = describe(replace(chart, y_axis=Axis(chart.y_axis.label, unit)))
+    return Description(values.summary, d.long, values.table)
+
+
+def _finish(parts: list, chart: ChartDesc, *more: str) -> str:
+    """:func:`finish_svg` with ``chart`` in words, plus any ``more`` lines."""
+    d = chart_words(chart)
+    return finish_svg(parts, d.summary, "\n".join([d.long, *more]))
+
+
+def _ink(color: str) -> str:
+    """Black or white, whichever is readable on ``color``."""
+    lum = 0.0
+    for i, weight in ((1, 0.2126), (3, 0.7152), (5, 0.0722)):
+        c = int(color[i:i + 2], 16) / 255
+        lum += weight * (c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+    return "white" if 1.05 / (lum + 0.05) >= 4.5 else "black"
+
+
+def _stroke(i: int) -> str:
+    """The stroke attributes of series ``i``: its color and its dashes."""
+    dash = _DASHES[i % len(_DASHES)]
+    return (f'stroke="{_PALETTE[i % len(_PALETTE)]}"'
+            + (f' stroke-dasharray="{dash}"' if dash else ""))
+
+
+def _marker_path(shape: str, x: float, y: float, r: float = 4.0) -> str:
+    if shape == "circle":
+        return (f"M{x - r:.2f} {y:.2f} a{r} {r} 0 1 0 {2 * r} 0 "
+                f"a{r} {r} 0 1 0 {-2 * r} 0 Z")
+    w = r / 3
+    corners = {
+        "square": ((-r, -r), (r, -r), (r, r), (-r, r)),
+        "triangle": ((0, -r), (r, r), (-r, r)),
+        "diamond": ((0, -r - 1), (r + 1, 0), (0, r + 1), (-r - 1, 0)),
+        "cross": ((-w, -r), (w, -r), (w, -w), (r, -w), (r, w), (w, w),
+                  (w, r), (-w, r), (-w, w), (-r, w), (-r, -w), (-w, -w)),
+    }[shape]
+    return "M" + " L".join(f"{x + dx:.2f} {y + dy:.2f}" for dx, dy in corners) + " Z"
+
+
+def _curve(parts: list, i: int, d: str, points: list) -> None:
+    """Draw series ``i`` as path ``d``, with its marker along ``points``."""
+    parts.append(f'<path d="{d}" fill="none" {_stroke(i)} stroke-width="2" '
+                 f'data-series="{i}"/>')
+    shape = _MARKERS[i // len(_DASHES) % len(_MARKERS)]
+    if shape:
+        step = math.ceil(len(points) / _MAX_MARKS)
+        marks = " ".join(_marker_path(shape, x, y) for x, y in points[::step])
+        parts.append(f'<path d="{marks}" fill="{_PALETTE[i % len(_PALETTE)]}" '
+                     f'data-series="{i}" data-marker="{shape}"/>')
 
 
 def _fmt(v: float) -> str:
@@ -50,8 +140,14 @@ def _ticks(lo: float, hi: float, n: int = _TICKS) -> list:
     return [lo + (hi - lo) * i / (n - 1) for i in range(n)]
 
 
-def _frame(width, height, margin_l, margin_r, margin_t, margin_b, title):
-    """Return (parts, plot geometry) with background, border and title drawn."""
+def _axis_text(axis: Axis) -> str:
+    label, unit = axis.label.strip(), axis.unit.strip()
+    return f"{label} ({unit})" if label and unit else label or unit
+
+
+def _frame(width, height, margin_l, margin_r, margin_t, margin_b, title, chart):
+    """Return (parts, plot geometry) with background, border and title drawn,
+    and the names of ``chart``'s axes when it has any."""
     px0 = margin_l
     py0 = margin_t
     pw = width - margin_l - margin_r
@@ -68,6 +164,18 @@ def _frame(width, height, margin_l, margin_r, margin_t, margin_b, title):
             f'<text x="{width / 2.0:.1f}" y="16" text-anchor="middle" '
             f'font-family="sans-serif" font-size="13" '
             f'font-weight="bold">{_svg_escape(title)}</text>')
+    x_text, y_text = _axis_text(chart.x_axis), _axis_text(chart.y_axis)
+    if x_text:
+        parts.append(
+            f'<text x="{px0 + pw / 2.0:.1f}" y="{height - 3}" text-anchor="middle" '
+            f'font-family="sans-serif" font-size="10" '
+            f'fill="#333333">{_svg_escape(x_text)}</text>')
+    if y_text:
+        mid = py0 + ph / 2.0
+        parts.append(
+            f'<text x="9" y="{mid:.1f}" transform="rotate(-90 9 {mid:.1f})" '
+            f'text-anchor="middle" font-family="sans-serif" font-size="10" '
+            f'fill="#333333">{_svg_escape(y_text)}</text>')
     return parts, (px0, py0, pw, ph)
 
 
@@ -116,31 +224,40 @@ def _axes(parts, geom, xlo, xhi, ylo, yhi, x_labels=None):
     return px0, py0, pw, ph, px1, py1
 
 
-def _legend(parts, geom, entries):
-    """Draw a small legend (swatch + name) in the top-right of the plot area."""
+def _legend(parts, geom, names):
+    """Draw a small legend (line sample + name) in the top-right of the plot."""
     px0, py0, pw, ph = geom
     x = px0 + pw - 8
     y = py0 + 12
-    for name, colour in entries:
-        # Right-anchored text with a swatch to its left.
+    for i, name in enumerate(map(str, names)):
+        # Right-anchored text with a sample of the series' own line to its left.
         parts.append(
             f'<text x="{x:.1f}" y="{y + 3:.1f}" text-anchor="end" '
             f'font-family="sans-serif" font-size="10" '
-            f'fill="#333333">{_svg_escape(str(name))}</text>')
-        parts.append(f'<rect x="{x - 8 - 60:.1f}" y="{y - 4:.1f}" width="10" '
-                     f'height="8" fill="{colour}"/>')
+            f'fill="#333333">{_svg_escape(name)}</text>')
+        x1 = max(px0 + 2, x - 6 * len(name) - 36)
+        parts.append(f'<line x1="{x1:.1f}" y1="{y:.1f}" x2="{x1 + 30:.1f}" '
+                     f'y2="{y:.1f}" {_stroke(i)} stroke-width="2" data-legend="{i}"/>')
+        shape = _MARKERS[i // len(_DASHES) % len(_MARKERS)]
+        if shape:
+            parts.append(f'<path d="{_marker_path(shape, x1 + 15, y)}" '
+                         f'fill="{_PALETTE[i % len(_PALETTE)]}" data-legend="{i}"/>')
         y += 14
     return parts
 
 
-def line_svg(series, *, title: str = "", width: int = 480, height: int = 320) -> str:
+def line_svg(series, *, title: str = "", width: int = 480, height: int = 320,
+             description: ChartDesc | None = None) -> str:
     """Overlaid line chart of one or more named series (pure stdlib SVG).
 
     ``series`` is ``[(name, points)]`` where ``points`` is ``[(x, y), …]``. Each
-    series is drawn in a distinct colour with a matching legend entry.
+    series has its own colour and dash pattern, with a matching legend entry.
     """
+    if description is None:
+        description = from_chart_data({"kind": "line", "title": title, "series": series})
     margin_l, margin_r, margin_t, margin_b = 46, 16, 26, 30
-    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title)
+    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title,
+                         description)
 
     xs = [x for _n, pts in series for x, _y in pts]
     ys = [y for _n, pts in series for _x, y in pts]
@@ -160,28 +277,26 @@ def line_svg(series, *, title: str = "", width: int = 480, height: int = 320) ->
     def sy(y):
         return py1 if yhi == ylo else py1 - (y - ylo) / (yhi - ylo) * ph
 
-    legend_entries = []
-    for i, (name, pts) in enumerate(series):
-        colour = _PALETTE[i % len(_PALETTE)]
-        legend_entries.append((name, colour))
+    for i, (_name, pts) in enumerate(series):
         if pts:
-            d = []
-            for j, (x, y) in enumerate(pts):
-                d.append(f'{"M" if j == 0 else "L"}{sx(x):.2f} {sy(y):.2f}')
-            parts.append(f'<path d="{" ".join(d)}" fill="none" stroke="{colour}" '
-                         'stroke-width="2"/>')
-    if legend_entries:
-        _legend(parts, geom, legend_entries)
+            at = [(sx(x), sy(y)) for x, y in pts]
+            d = " ".join(f'{"M" if j == 0 else "L"}{x:.2f} {y:.2f}'
+                         for j, (x, y) in enumerate(at))
+            _curve(parts, i, d, at)
+    _legend(parts, geom, [name for name, _pts in series])
 
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, description)
 
 
 def bar_svg(categories, values, *, title: str = "", width: int = 480,
-            height: int = 320) -> str:
+            height: int = 320, description: ChartDesc | None = None) -> str:
     """Vertical bar chart; ``categories`` label the X axis, ``values`` the bar heights."""
+    if description is None:
+        description = from_chart_data({"kind": "bar", "title": title,
+                                       "categories": categories, "values": values})
     margin_l, margin_r, margin_t, margin_b = 46, 16, 26, 32
-    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title)
+    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title,
+                         description)
 
     n = len(categories)
     vals = list(values)
@@ -212,15 +327,17 @@ def bar_svg(categories, values, *, title: str = "", width: int = 480,
                          f'width="{bw:.2f}" height="{bh:.2f}" '
                          f'fill="{_PALETTE[0]}" stroke="#0d3c78" stroke-width="1"/>')
 
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, description)
 
 
 def scatter_svg(points, *, title: str = "", width: int = 480,
-                height: int = 320) -> str:
+                height: int = 320, description: ChartDesc | None = None) -> str:
     """Scatter plot of ``[(x, y), …]`` drawn as small circles."""
+    if description is None:
+        description = from_chart_data({"kind": "scatter", "title": title, "points": points})
     margin_l, margin_r, margin_t, margin_b = 46, 16, 26, 30
-    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title)
+    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title,
+                         description)
 
     xs = [x for x, _y in points]
     ys = [y for _x, y in points]
@@ -245,15 +362,18 @@ def scatter_svg(points, *, title: str = "", width: int = 480,
                      f'fill="{_PALETTE[0]}" fill-opacity="0.75" '
                      'stroke="#0d3c78" stroke-width="0.5"/>')
 
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, description)
 
 
 def histogram_svg(values, *, bins: int = 10, title: str = "", width: int = 480,
-                  height: int = 320) -> str:
+                  height: int = 320, description: ChartDesc | None = None) -> str:
     """Bin ``values`` into ``bins`` equal-width bins and draw the counts as bars."""
+    if description is None:
+        description = from_chart_data({"kind": "histogram", "title": title,
+                                       "values": values, "bins": bins})
     margin_l, margin_r, margin_t, margin_b = 46, 16, 26, 30
-    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title)
+    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title,
+                         description)
 
     if bins < 1:
         bins = 1
@@ -294,11 +414,11 @@ def histogram_svg(values, *, bins: int = 10, title: str = "", width: int = 480,
                      f'width="{slot - 1.0:.2f}" height="{py1 - yv:.2f}" '
                      f'fill="{_PALETTE[0]}" stroke="#0d3c78" stroke-width="1"/>')
 
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, description)
 
 
-def box_svg(series, *, title: str = "", width: int = 480, height: int = 320) -> str:
+def box_svg(series, *, title: str = "", width: int = 480, height: int = 320,
+            description: ChartDesc | None = None) -> str:
     """Box-and-whisker plot of one or more named series (pure stdlib SVG).
 
     ``series`` is ``[(name, values)]``. For each series a box spans Q1..Q3 with a
@@ -307,8 +427,12 @@ def box_svg(series, *, title: str = "", width: int = 480, height: int = 320) -> 
     """
     from .stats import iqr, quantile
 
+    if description is None:
+        description = from_chart_data({"kind": "box", "title": title, "series": series})
+
     margin_l, margin_r, margin_t, margin_b = 46, 16, 26, 32
-    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title)
+    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title,
+                         description)
 
     # Compute per-series summaries; skip series with no finite values.
     summaries = []
@@ -360,7 +484,7 @@ def box_svg(series, *, title: str = "", width: int = 480, height: int = 320) -> 
             parts.append(f'<rect x="{cx - bw / 2.0:.2f}" y="{top:.2f}" '
                          f'width="{bw:.2f}" height="{abs(bot - top):.2f}" '
                          f'fill="{colour}" fill-opacity="0.35" '
-                         f'stroke="{colour}" stroke-width="1.5"/>')
+                         f'{_stroke(i)} stroke-width="1.5"/>')
             # Median line.
             parts.append(f'<line x1="{cx - bw / 2.0:.2f}" y1="{sy(med):.2f}" '
                          f'x2="{cx + bw / 2.0:.2f}" y2="{sy(med):.2f}" '
@@ -379,8 +503,7 @@ def box_svg(series, *, title: str = "", width: int = 480, height: int = 320) -> 
                 parts.append(f'<circle cx="{cx:.2f}" cy="{sy(ov):.2f}" r="2.5" '
                              f'fill="none" stroke="{colour}" stroke-width="1"/>')
 
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, description)
 
 
 def _kde(vals, grid, bandwidth):
@@ -400,7 +523,7 @@ def _kde(vals, grid, bandwidth):
 
 
 def violin_svg(series, *, title: str = "", width: int = 480, height: int = 320,
-               points: int = 48) -> str:
+               points: int = 48, description: ChartDesc | None = None) -> str:
     """Violin plot: a mirrored Gaussian-KDE density silhouette per named series.
 
     ``series`` is ``[(name, values)]``. Each series gets a symmetric density
@@ -409,8 +532,11 @@ def violin_svg(series, *, title: str = "", width: int = 480, height: int = 320,
     """
     from .stats import quantile
 
+    if description is None:
+        description = from_chart_data({"kind": "violin", "title": title, "series": series})
     margin_l, margin_r, margin_t, margin_b = 46, 16, 26, 32
-    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title)
+    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title,
+                         description)
 
     prepared = []
     all_y = []
@@ -459,17 +585,17 @@ def violin_svg(series, *, title: str = "", width: int = 480, height: int = 320,
             d = " ".join(f'{"M" if j == 0 else "L"}{x:.2f} {y:.2f}'
                          for j, (x, y) in enumerate(pts))
             parts.append(f'<path d="{d} Z" fill="{colour}" fill-opacity="0.35" '
-                         f'stroke="{colour}" stroke-width="1.5"/>')
+                         f'{_stroke(i)} stroke-width="1.5"/>')
             med = quantile(vals, 0.5)
             parts.append(f'<line x1="{cx - half * 0.4:.2f}" y1="{sy(med):.2f}" '
                          f'x2="{cx + half * 0.4:.2f}" y2="{sy(med):.2f}" '
                          f'stroke="{colour}" stroke-width="2"/>')
 
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, description)
 
 
-def qq_svg(values, *, title: str = "", width: int = 480, height: int = 320) -> str:
+def qq_svg(values, *, title: str = "", width: int = 480, height: int = 320,
+           description: ChartDesc | None = None) -> str:
     """Normal Q-Q plot: sample quantiles vs theoretical normal quantiles.
 
     Points are ``(theoretical, sample)`` using the Blom plotting position
@@ -478,8 +604,12 @@ def qq_svg(values, *, title: str = "", width: int = 480, height: int = 320) -> s
     """
     from .stats import normal_ppf
 
+    if description is None:
+        description = from_chart_data({"kind": "qq", "title": title, "values": values})
+
     margin_l, margin_r, margin_t, margin_b = 46, 16, 26, 30
-    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title)
+    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title,
+                         description)
 
     vals = sorted(v for v in values if math.isfinite(v))
     n = len(vals)
@@ -515,24 +645,27 @@ def qq_svg(values, *, title: str = "", width: int = 480, height: int = 320) -> s
     # Reference line: sample value == mean + z * sd across the theoretical range.
     parts.append(f'<line x1="{sx(xlo):.2f}" y1="{sy(m + sd * xlo):.2f}" '
                  f'x2="{sx(xhi):.2f}" y2="{sy(m + sd * xhi):.2f}" '
-                 'stroke="#c62828" stroke-width="1.5" stroke-dasharray="5,3"/>')
+                 f'stroke="{_PALETTE[1]}" stroke-width="1.5" stroke-dasharray="5,3"/>')
     for theo, v in pts:
         parts.append(f'<circle cx="{sx(theo):.2f}" cy="{sy(v):.2f}" r="3" '
                      f'fill="{_PALETTE[0]}" fill-opacity="0.75" '
                      'stroke="#0d3c78" stroke-width="0.5"/>')
 
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, description)
 
 
-def ecdf_svg(series, *, title: str = "", width: int = 480, height: int = 320) -> str:
+def ecdf_svg(series, *, title: str = "", width: int = 480, height: int = 320,
+             description: ChartDesc | None = None) -> str:
     """Empirical CDF (step function) of one or more named series.
 
     ``series`` is ``[(name, values)]``. Each series is drawn as a right-continuous
-    step curve rising from 0 to 1, in a distinct colour with a legend entry.
+    step curve rising from 0 to 1, with its own colour, dash pattern and legend entry.
     """
+    if description is None:
+        description = from_chart_data({"kind": "ecdf", "title": title, "series": series})
     margin_l, margin_r, margin_t, margin_b = 46, 16, 26, 30
-    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title)
+    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title,
+                         description)
 
     prepared = []
     all_x = []
@@ -557,34 +690,30 @@ def ecdf_svg(series, *, title: str = "", width: int = 480, height: int = 320) ->
     def sy(y):
         return py1 if yhi == ylo else py1 - (y - ylo) / (yhi - ylo) * ph
 
-    legend_entries = []
-    for i, (name, vals) in enumerate(prepared):
-        colour = _PALETTE[i % len(_PALETTE)]
-        legend_entries.append((name, colour))
+    for i, (_name, vals) in enumerate(prepared):
         if not vals:
             continue
         n = len(vals)
         # Build the staircase: start at y=0 on the left, step up at each value.
         d = [f'M{sx(xlo):.2f} {sy(0.0):.2f}']
         prev_y = 0.0
+        steps = []
         for j, v in enumerate(vals):
             x = sx(v)
             d.append(f'L{x:.2f} {sy(prev_y):.2f}')
             y = (j + 1) / n
             d.append(f'L{x:.2f} {sy(y):.2f}')
+            steps.append((x, sy(y)))
             prev_y = y
         d.append(f'L{sx(xhi):.2f} {sy(prev_y):.2f}')
-        parts.append(f'<path d="{" ".join(d)}" fill="none" stroke="{colour}" '
-                     'stroke-width="2"/>')
-    if legend_entries:
-        _legend(parts, geom, legend_entries)
+        _curve(parts, i, " ".join(d), steps)
+    _legend(parts, geom, [name for name, _vals in prepared])
 
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, description)
 
 
 def heatmap_svg(matrix, labels=None, *, title: str = "", width: int = 480,
-                height: int = 320) -> str:
+                height: int = 320, description: ChartDesc | None = None) -> str:
     """Heatmap of a 2-D ``matrix`` coloured with the viridis colormap.
 
     ``matrix`` is a list of equal-length rows. ``labels`` (optional) name the
@@ -594,6 +723,9 @@ def heatmap_svg(matrix, labels=None, *, title: str = "", width: int = 480,
     from ..format.colormap import colorize
 
     rows = [list(r) for r in matrix]
+    if description is None:
+        description = from_chart_data({"kind": "heatmap", "title": title,
+                                       "matrix": rows, "labels": labels})
     nrows = len(rows)
     ncols = len(rows[0]) if rows else 0
     flat = [v for r in rows for v in r if math.isfinite(v)]
@@ -602,12 +734,12 @@ def heatmap_svg(matrix, labels=None, *, title: str = "", width: int = 480,
     margin_r = 56  # room for the value scale
     margin_t = 26
     margin_b = 40 if labels else 24
-    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title)
+    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title,
+                         description)
     px0, py0, pw, ph = geom
 
     if not flat or ncols == 0:
-        parts.append("</svg>")
-        return "\n".join(parts)
+        return _finish(parts, description)
 
     vmin, vmax = min(flat), max(flat)
     cw = pw / ncols
@@ -662,33 +794,35 @@ def heatmap_svg(matrix, labels=None, *, title: str = "", width: int = 480,
         f'font-family="sans-serif" font-size="9" '
         f'fill="#333333">{_svg_escape(_fmt(vmin))}</text>')
 
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, description)
 
 
 # --- Business / executive charts -------------------------------------------
 
-# Diverging up/down colours for waterfall deltas and a neutral total.
-_UP = "#2e7d32"
-_DOWN = "#c62828"
-_TOTAL = "#1565c0"
+# Up and down colours for waterfall deltas and a neutral total.
+_UP, _DOWN, _TOTAL = _PALETTE[:3]
 
 
 def waterfall_svg(labels, deltas, *, total: bool = True, title: str = "",
-                  width: int = 480, height: int = 320) -> str:
+                  width: int = 480, height: int = 320,
+                  description: ChartDesc | None = None) -> str:
     """Waterfall chart: floating delta bars over a running cumulative total.
 
-    ``labels`` names each step and ``deltas`` gives its signed change. Rising
-    steps use an up colour, falling steps a down colour, and (when ``total`` is
-    true) a final bar sums the running total from zero to the grand total.
+    ``labels`` names each step and ``deltas`` gives its signed change. Each bar
+    says "up" or "down" where there is room, and a falling step has a dashed
+    border as well as its own colour. When ``total`` is true a final bar sums
+    the running total from zero to the grand total.
     """
-    margin_l, margin_r, margin_t, margin_b = 46, 16, 26, 32
-    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title)
-
     labs = [str(x) for x in labels]
     ds = [float(d) for d in deltas]
     n = min(len(labs), len(ds))
     labs, ds = labs[:n], ds[:n]
+    if description is None:
+        description = from_chart_data({"kind": "waterfall", "title": title,
+                                       "categories": labs, "values": ds, "total": total})
+    margin_l, margin_r, margin_t, margin_b = 46, 16, 26, 32
+    parts, geom = _frame(width, height, margin_l, margin_r, margin_t, margin_b, title,
+                         description)
 
     # Running cumulative levels: bar i spans start[i]..start[i]+ds[i].
     starts = []
@@ -726,6 +860,18 @@ def waterfall_svg(labels, deltas, *, total: bool = True, title: str = "",
     if ncols:
         slot = pw / ncols
         bw = slot * 0.6
+
+        def say(cx, top, words, colour):
+            """``words`` above a bar, or inside it when it reaches the top."""
+            if 5.5 * len(words) <= slot:
+                inside = top < py0 + 13
+                y = top + 12 if inside else top - 3
+                ink = _ink(colour) if inside else "#333333"
+                parts.append(
+                    f'<text x="{cx:.2f}" y="{y:.2f}" '
+                    f'text-anchor="middle" font-family="sans-serif" font-size="10" '
+                    f'fill="{ink}">{words}</text>')
+
         for i, (s, d) in enumerate(zip(starts, ds)):
             cx = px0 + slot * (i + 0.5)
             y_top = sy(s + d)
@@ -735,7 +881,10 @@ def waterfall_svg(labels, deltas, *, total: bool = True, title: str = "",
             colour = _UP if d >= 0 else _DOWN
             parts.append(f'<rect x="{cx - bw / 2.0:.2f}" y="{top:.2f}" '
                          f'width="{bw:.2f}" height="{bh:.2f}" '
-                         f'fill="{colour}" stroke="#333333" stroke-width="0.75"/>')
+                         f'fill="{colour}" stroke="black" stroke-width="1"'
+                         + (' stroke-dasharray="4,2"/>' if d < 0 else "/>"))
+            say(cx, top, f"up {_fmt(d)}" if d > 0 else
+                f"down {_fmt(-d)}" if d < 0 else "no change", colour)
         if total:
             i = n
             cx = px0 + slot * (i + 0.5)
@@ -745,10 +894,10 @@ def waterfall_svg(labels, deltas, *, total: bool = True, title: str = "",
             bh = abs(y_top - y_bot)
             parts.append(f'<rect x="{cx - bw / 2.0:.2f}" y="{top:.2f}" '
                          f'width="{bw:.2f}" height="{bh:.2f}" '
-                         f'fill="{_TOTAL}" stroke="#333333" stroke-width="0.75"/>')
+                         f'fill="{_TOTAL}" stroke="black" stroke-width="1"/>')
+            say(cx, top, _fmt(grand), _TOTAL)
 
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, description)
 
 
 def _polar_to_xy(cx, cy, r, ang):
@@ -780,14 +929,37 @@ def _node_value(node):
         return 0.0
 
 
+def _leaves(node, parent: str = ""):
+    """``(name, value)`` for each lowest part of a tree, as "a1 in a"."""
+    for child in node.get("children") or []:
+        name = str(child.get("name", ""))
+        if child.get("children"):
+            yield from _leaves(child, name)
+        else:
+            yield (f"{name} in {parent}" if parent else name), _node_value(child)
+
+
 def sunburst_svg(tree, *, title: str = "", width: int = 360, height: int = 360,
-                 max_depth: int = 6) -> str:
+                 max_depth: int = 6, description: ChartDesc | None = None) -> str:
     """Sunburst chart: concentric ring segments from a nested ``tree`` dict.
 
     ``tree`` is ``{name, value, children}``. Each depth becomes one ring; a
     parent's angular span is subdivided among its children in proportion to
     their (recursively summed) values. Pure trig — stdlib ``math`` only.
+    A segment carries its name where there is room for it.
     """
+    groups = []         # one line for each top part that has parts of its own
+    if description is None:
+        root = tree if isinstance(tree, dict) else {}
+        leaves = list(_leaves(root))
+        description = from_chart_data({"kind": "sunburst", "title": title,
+                                       "categories": [name for name, _v in leaves],
+                                       "values": [v for _name, v in leaves]})
+        for child in root.get("children") or []:
+            n = len(child.get("children") or [])
+            if n:
+                groups.append(f"{child.get('name', '')}: {_text(_node_value(child))} in all, "
+                              f"{n} {'part' if n == 1 else 'parts'}.")
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}">',
@@ -806,8 +978,7 @@ def sunburst_svg(tree, *, title: str = "", width: int = 360, height: int = 360,
     roots = tree.get("children") if isinstance(tree, dict) else None
     total = _node_value(tree) if isinstance(tree, dict) else 0.0
     if not isinstance(tree, dict) or not roots or total <= 0 or outer <= 0:
-        parts.append("</svg>")
-        return "\n".join(parts)
+        return _finish(parts, description, *groups)
 
     # Depth of the deepest branch (bounded) to size the rings.
     def depth(node, d=0):
@@ -834,18 +1005,27 @@ def sunburst_svg(tree, *, title: str = "", width: int = 360, height: int = 360,
             r0 = ring_w * r_index
             r1 = ring_w * (r_index + 1)
             d = _ring_path(cx, cy, r0, r1, cursor, ca1)
-            parts.append(f'<path d="{d}" fill="{colour}" fill-opacity="0.85" '
+            parts.append(f'<path d="{d}" fill="{colour}" '
                          f'stroke="white" stroke-width="1"/>')
+            name = str(child.get("name", ""))
+            mid_r = (r0 + r1) / 2.0
+            across = 2.0 * mid_r * math.sin(min(ca1 - cursor, math.pi) / 2.0)
+            if name and across >= 14 and max(ring_w, across) >= 6 * len(name):
+                tx, ty = _polar_to_xy(cx, cy, mid_r, (cursor + ca1) / 2.0)
+                names.append(
+                    f'<text x="{tx:.2f}" y="{ty + 3:.2f}" text-anchor="middle" '
+                    f'font-family="sans-serif" font-size="10" '
+                    f'fill="{_ink(colour)}">{_svg_escape(name)}</text>')
             draw(child, r_index + 1, cursor, ca1, ci)
             cursor = ca1
 
+    names: list = []    # drawn last, on top of every ring
     draw(tree, 0, -math.pi / 2.0, -math.pi / 2.0 + 2.0 * math.pi, 0)
-
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts + names, description, *groups)
 
 
-def treemap_svg(items, *, title: str = "", width: int = 480, height: int = 320) -> str:
+def treemap_svg(items, *, title: str = "", width: int = 480, height: int = 320,
+                description: ChartDesc | None = None) -> str:
     """Treemap: nested rectangles sized by value via slice-and-dice layout.
 
     ``items`` is ``[(name, value)]`` or ``[{"name", "value"}]``. Rectangles fill
@@ -865,25 +1045,32 @@ def treemap_svg(items, *, title: str = "", width: int = 480, height: int = 320) 
             f'font-weight="bold">{_svg_escape(title)}</text>')
 
     # Normalise items to (name, value) with positive value.
+    given = [(str(it.get("name", "")), it.get("value", 0.0)) if isinstance(it, dict)
+             else (str(it[0]), it[1]) for it in items or []]
     norm = []
-    for it in items or []:
-        if isinstance(it, dict):
-            name = str(it.get("name", ""))
-            val = it.get("value", 0.0)
-        else:
-            name, val = it[0], it[1]
+    dropped = 0
+    for name, val in given:
         try:
             val = float(val)
         except (TypeError, ValueError):
             continue
         if val > 0:
-            norm.append((str(name), val))
+            norm.append((name, val))
+        elif val <= 0:          # not true of NaN, which counts as missing
+            dropped += 1
+    more = []
+    if description is None:
+        description = from_chart_data({"kind": "treemap", "title": title,
+                                       "categories": [name for name, _v in given],
+                                       "values": [v for _name, v in given]})
+        if dropped:
+            more = [f"{dropped} {'item is' if dropped == 1 else 'items are'} "
+                    "not drawn: zero or below."]
 
     x0, y0 = 6.0, float(margin_t)
     x1, y1 = float(width) - 6.0, float(height) - 6.0
     if not norm or x1 <= x0 or y1 <= y0:
-        parts.append("</svg>")
-        return "\n".join(parts)
+        return _finish(parts, description, *more)
 
     # Largest first tends to give a nicer slice-and-dice layout.
     norm.sort(key=lambda p: p[1], reverse=True)
@@ -909,28 +1096,28 @@ def treemap_svg(items, *, title: str = "", width: int = 480, height: int = 320) 
             parts.append(f'<rect x="{cx0:.2f}" y="{cy0:.2f}" '
                          f'width="{max(0.0, cx1 - cx0):.2f}" '
                          f'height="{max(0.0, cy1 - cy0):.2f}" '
-                         f'fill="{colour}" fill-opacity="0.85" '
+                         f'fill="{colour}" '
                          f'stroke="white" stroke-width="1"/>')
             if (cx1 - cx0) > 24 and (cy1 - cy0) > 12:
                 parts.append(
                     f'<text x="{cx0 + 4:.2f}" y="{cy0 + 13:.2f}" '
                     f'text-anchor="start" font-family="sans-serif" '
-                    f'font-size="10" fill="white">{_svg_escape(name)}</text>')
+                    f'font-size="10" fill="{_ink(colour)}">{_svg_escape(name)}</text>')
 
     layout(norm, x0, y0, x1, y1, horizontal=(x1 - x0) >= (y1 - y0))
-
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, description, *more)
 
 
 def sparkline_svg(values, *, width: int = 120, height: int = 24,
-                  marker: bool = True) -> str:
+                  marker: bool = True, description: ChartDesc | None = None) -> str:
     """Tiny inline sparkline: a min/max-normalised line small enough for a cell.
 
     ``values`` are plotted left-to-right, scaled to fit the box with a small
     padding. When ``marker`` is true the last point gets a highlighted dot. No
     axes, title, or frame — just the trend line.
     """
+    if description is None:
+        description = from_chart_data({"kind": "sparkline", "values": values})
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}">',
@@ -940,8 +1127,7 @@ def sparkline_svg(values, *, width: int = 120, height: int = 24,
     pad = 2.0
     n = len(vals)
     if n == 0:
-        parts.append("</svg>")
-        return "\n".join(parts)
+        return _finish(parts, description)
 
     vlo, vhi = min(vals), max(vals)
     span = vhi - vlo
@@ -962,7 +1148,6 @@ def sparkline_svg(values, *, width: int = 120, height: int = 24,
     if marker:
         lx, ly = px(n - 1), py(vals[-1])
         parts.append(f'<circle cx="{lx:.2f}" cy="{ly:.2f}" r="1.75" '
-                     f'fill="{_DOWN}"/>')
+                     f'fill="{_PALETTE[1]}"/>')
 
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, description)
