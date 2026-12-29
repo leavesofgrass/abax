@@ -1194,10 +1194,6 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
             self._table.setFocus()
             event.accept()
             return
-        modified = event.modifiers() & (Qt.KeyboardModifier.ControlModifier
-                                        | Qt.KeyboardModifier.AltModifier
-                                        | Qt.KeyboardModifier.MetaModifier)
-        if not modified and self.handle_vim_key(event.text()):
-            event.accept()
-            return
+        # Normal and Visual commands are run by the grid itself, so a letter
+        # pressed on the sheet tabs or a panel never moves the cell.
         super().keyPressEvent(event)

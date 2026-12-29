@@ -726,6 +726,19 @@ class CellTableView(QTableView):
         self.setCurrentCell(r, c)
         self.scrollTo(self.currentIndex())
 
+    def step_target(self, dr: int, dc: int) -> tuple[int, int]:
+        """The cell a step by ``(dr, dc)`` lands on, a merge counting as one.
+
+        Never a hidden cell inside a merged region: a step out of one lands
+        past its far edge, and a step into one lands on its anchor.
+        """
+        cur_r, cur_c = max(0, self.currentRow()), max(0, self.currentColumn())
+        r, c = self._resolve_merge_move(
+            cur_r, cur_c, max(0, cur_r + dr), max(0, cur_c + dc), dr, dc)
+        r = min(r, self.rowCount() - 1)
+        c = min(c, self.columnCount() - 1)
+        return self._win._doc.workbook.sheet.merge_anchor(r, c) or (r, c)
+
     def _resolve_merge_move(self, cur_r: int, cur_c: int,
                             r: int, c: int, dr: int, dc: int) -> tuple[int, int]:
         """Resolve a step by ``(dr, dc)`` so merged regions act as one cell.
@@ -796,16 +809,27 @@ class CellTableView(QTableView):
             self._win.mode_event(Event.ESCAPE)
             event.accept()
             return
+        # In Visual every key that moves the cursor stretches the selection,
+        # Shift or not: none may drop it while the mode still says Visual.
+        visual = self._win._mode.mode is Mode.VISUAL
+        step = self._win.move_selection if visual else self.move_cursor_by
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.move_cursor_by(-1 if shift else 1, 0)
+            step(-1 if shift else 1, 0)
             event.accept()
             return
         if key == Qt.Key.Key_Tab:
-            self.move_cursor_by(0, 1)
+            step(0, 1)
             event.accept()
             return
         if key == Qt.Key.Key_Backtab:  # Shift+Tab arrives as Backtab
-            self.move_cursor_by(0, -1)
+            step(0, -1)
+            event.accept()
+            return
+        if visual and key in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
+            row_height = max(1, self.rowHeight(max(0, self.currentRow())))
+            page = max(1, self.viewport().height() // row_height - 1)
+            step(page if key == Qt.Key.Key_PageDown else -page, 0)
+            self.scrollTo(self.currentIndex())
             event.accept()
             return
         if key == Qt.Key.Key_F2:
@@ -816,8 +840,8 @@ class CellTableView(QTableView):
             self._jump_edge(key)
             event.accept()
             return
-        if key in _ARROWS and not shift and self._win._mode.mode is Mode.VISUAL:
-            self._win.move_selection(*_ARROWS[key])
+        if key in _ARROWS and visual:
+            step(*_ARROWS[key])
             event.accept()
             return
         if key == Qt.Key.Key_Home:
@@ -849,13 +873,18 @@ class CellTableView(QTableView):
             event.accept()
             return
 
-        # Keys the window owns — let them propagate (clear, and in Normal and
-        # Visual every letter, so one with no command does not start an edit).
+        # In Normal and Visual a letter is a command, run here: only a key
+        # pressed in the grid may be one. A letter with no command does
+        # nothing, so it never starts an edit.
         modified = mods & (Qt.KeyboardModifier.ControlModifier
                            | Qt.KeyboardModifier.AltModifier
                            | Qt.KeyboardModifier.MetaModifier)
-        if key == Qt.Key.Key_Delete or (
-                text and not modified and self._win._mode.takes_commands):
+        # Clear belongs to the window — let it propagate.
+        if key == Qt.Key.Key_Delete:
             event.ignore()
+            return
+        if text and not modified and self._win._mode.takes_commands:
+            self._win.handle_vim_key(text)
+            event.accept()
             return
         super().keyPressEvent(event)

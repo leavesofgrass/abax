@@ -51,11 +51,8 @@ class NavigationMixin:
             self._table.setCurrentCell(row, col)
 
     def move_selection(self, dr: int, dc: int) -> None:
-        row = max(0, self._table.currentRow() + dr)
-        col = max(0, self._table.currentColumn() + dc)
-        row = min(row, self._table.rowCount() - 1)
-        col = min(col, self._table.columnCount() - 1)
-        self.move_to(row, col)
+        """Step the cursor; a merged region counts as one cell, in any mode."""
+        self.move_to(*self._table.step_target(dr, dc))
 
     def goto_top(self) -> None:
         self.move_to(0, self._table.currentColumn())

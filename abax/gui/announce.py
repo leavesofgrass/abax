@@ -73,12 +73,15 @@ class Announcer:
         self.last_notice = ""
 
     def say(self, text: str, kind: Kind = ECHO, *, timeout_ms: int = 0,
-            source=None, show=None) -> bool:
+            source=None, show=None, remember: bool = True) -> bool:
         """Show ``text``, speak it if its kind calls for that; True if spoken.
 
         ``timeout_ms`` clears the status bar after that long (0 keeps it).
         ``show`` replaces the window's status bar, and ``source`` the window
-        the speech comes from; a dialog passes both.
+        the speech comes from; a dialog passes both. ``remember=False`` is
+        for passing help, such as an argument hint: it is spoken but does
+        not become the last message, so "Read status" still reads the error
+        or result that came before it.
         """
         if show is not None:
             show(text)
@@ -86,9 +89,10 @@ class Announcer:
             self._show_in_status_bar(text, timeout_ms)
         if not text.strip():
             return False
-        self.last_message = text
-        if kind is not ECHO:
-            self.last_notice = text
+        if remember:
+            self.last_message = text
+            if kind is not ECHO:
+                self.last_notice = text
         if not self._wanted(kind):
             return False
         now = self._clock()

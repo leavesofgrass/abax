@@ -22,8 +22,12 @@ from .announce import RESULT, announcer_for
 
 
 def _say(window, text: str) -> None:
-    """Speak ``text``; it is on screen already, so the status bar is left alone."""
-    announcer_for(window).say(text, RESULT, show=lambda _text: None)
+    """Speak ``text``; it is on screen already, so the status bar is left alone.
+
+    A hint or a suggestion is passing help, not the last message.
+    """
+    announcer_for(window).say(text, RESULT, show=lambda _text: None,
+                              remember=False)
 
 
 def _parameter_words(param: str) -> str:

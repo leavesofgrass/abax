@@ -177,9 +177,11 @@ def test_with_vim_off_escape_changes_nothing(make):
 
 
 def test_escape_outside_the_grid_does_not_change_the_mode(rig):
+    rig.win._name_box.setFocus()
     rig.escape(rig.win._name_box)
     assert rig.win._mode == State(Mode.INSERT)
     assert rig.words() == []
+    assert rig.grid.hasFocus()                 # Escape goes back to the grid
 
 
 # --- editing a cell --------------------------------------------------------
@@ -374,6 +376,11 @@ def _type(rig, field, text):
 
 
 def test_the_hint_is_spoken_once_per_argument_in_the_cell_editor(rig):
+    # Ten seconds pass between any two messages, so the announcer's own
+    # repeat limit cannot hide a hint spoken on every key.
+    ticks = iter(range(0, 10 ** 6, 10))
+    rig.win._announcer = Announcer(rig.win, post=rig._post,
+                                   clock=lambda: next(ticks))
     rig.press("=")
     before = rig.win.statusBar().currentMessage()
     _type(rig, rig.editor(), "ROUND(12,3)")
@@ -463,3 +470,109 @@ def test_the_start_mode_control_follows_the_vim_checkbox(prefs):
     assert prefs._vim_start.isEnabled()
     prefs._vim.setChecked(False)
     assert not prefs._vim_start.isEnabled()
+
+
+# --- Visual keeps its selection, whatever key moves the cursor --------------
+
+SHIFT = Qt.KeyboardModifier.ShiftModifier
+
+
+def _select_c3_to_c5(rig):
+    rig.grid.setCurrentCell(2, 2)
+    rig.escape()
+    for char in "vjj":
+        rig.press(char)
+    assert rig.selected() == (2, 2, 4, 2)
+
+
+def test_shift_arrow_in_visual_extends_the_selection(rig):
+    _select_c3_to_c5(rig)
+    rig.press(key=Key.Key_Down, mods=SHIFT)
+    assert rig.selected() == (2, 2, 5, 2)
+    assert rig.win._mode == State(Mode.VISUAL)
+
+
+@pytest.mark.parametrize("key, bounds", [
+    (Key.Key_Return, (2, 2, 5, 2)),
+    (Key.Key_Enter, (2, 2, 5, 2)),
+    (Key.Key_Tab, (2, 2, 4, 3)),
+])
+def test_enter_and_tab_in_visual_extend_the_selection(rig, key, bounds):
+    _select_c3_to_c5(rig)
+    rig.press(key=key)
+    assert rig.selected() == bounds
+    assert rig.win._mode == State(Mode.VISUAL)
+
+
+def test_page_down_in_visual_keeps_where_the_selection_began(rig):
+    _select_c3_to_c5(rig)
+    rig.press(key=Key.Key_PageDown)
+    top, left, bottom, right = rig.selected()
+    assert (top, left, right) == (2, 2, 2)
+    assert bottom > 4
+    assert rig.cell() == (bottom, 2)
+    rig.press(key=Key.Key_PageUp)
+    assert rig.selected() == (2, 2, 4, 2)
+
+
+# --- commands act only while the grid has the focus -------------------------
+
+
+def test_normal_commands_need_the_grid_focused(rig):
+    rig.escape()
+    tabs = rig.win._tabs
+    tabs.setFocus()
+    for char in "vji":
+        rig.press(char, target=tabs)
+    assert rig.win._mode == State(Mode.NORMAL)
+    assert rig.cell() == (0, 0)
+
+
+# --- merged cells count as one cell ----------------------------------------
+
+
+def _merge_a3_to_a5(rig):
+    rig.win._doc.workbook.sheet.merge_cells(2, 0, 4, 0)
+    rig.grid.apply_merges()
+
+
+def test_j_and_k_step_over_a_merged_cell(rig):
+    _merge_a3_to_a5(rig)
+    rig.grid.setCurrentCell(2, 0)
+    rig.escape()
+    rig.press("j")
+    assert rig.cell() == (5, 0)
+    rig.press("k")
+    assert rig.cell() == (2, 0)
+    rig.press("k")
+    assert rig.cell() == (1, 0)
+
+
+def test_visual_never_rests_inside_a_merged_cell(rig):
+    _merge_a3_to_a5(rig)
+    rig.grid.setCurrentCell(1, 0)
+    rig.escape()
+    rig.press("v")
+    rig.press("j")
+    assert rig.cell() == (2, 0)
+    rig.press("j")
+    assert rig.cell() == (5, 0)
+    assert rig.selected() == (1, 0, 5, 0)
+    rig.press("k")
+    assert rig.cell() == (2, 0)
+
+
+# --- a hint is not the last message -----------------------------------------
+
+
+def test_a_hint_does_not_replace_the_last_notice(rig):
+    from abax.gui.announce import Kind
+
+    rig.win._set_status("Error: could not save", Kind.ERROR)
+    bar = rig.win._formula_bar
+    bar.setFocus()
+    _type(rig, bar, "=ROUND(1")
+    assert rig.words()[-1] == "number, argument 1 of ROUND"
+    announcer = rig.win._announcer
+    assert announcer.last_notice == "Error: could not save"
+    assert "argument" not in announcer.last_message
