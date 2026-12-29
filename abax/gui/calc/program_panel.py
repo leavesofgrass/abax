@@ -19,6 +19,7 @@ the GUI, so it runs on PySide6 or PyQt6 unchanged.
 
 from __future__ import annotations
 
+from . import speech
 from .._qtcompat import (
     QHBoxLayout,
     QLabel,
@@ -50,7 +51,7 @@ class ProgramPanel(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(6, 6, 6, 6)
 
-        self._status = QLabel("Program memory — idle", self)
+        self._status = QLabel("Program memory idle", self)
         self._status.setWordWrap(True)
         outer.addWidget(self._status)
 
@@ -60,12 +61,13 @@ class ProgramPanel(QWidget):
         outer.addWidget(self._listing, 1)
 
         row1 = QHBoxLayout()
-        self._record_btn = QPushButton("● Record", self)
+        self._record_btn = QPushButton("Record", self)
         self._record_btn.setToolTip("Capture the keys you press into program memory")
         self._record_btn.setCheckable(True)
         self._record_btn.clicked.connect(self._toggle_record)
         row1.addWidget(self._record_btn)
         clear_btn = QPushButton("Clear", self)
+        clear_btn.setAccessibleName("Clear program")
         clear_btn.setToolTip("Erase program memory (f CLEAR PRGM)")
         clear_btn.clicked.connect(self._clear)
         row1.addWidget(clear_btn)
@@ -73,7 +75,7 @@ class ProgramPanel(QWidget):
         outer.addLayout(row1)
 
         row2 = QHBoxLayout()
-        self._run_btn = QPushButton("▶ Run", self)
+        self._run_btn = QPushButton("Run", self)
         self._run_btn.setToolTip("Execute the program from the top (R/S)")
         self._run_btn.clicked.connect(self._run)
         row2.addWidget(self._run_btn)
@@ -82,6 +84,7 @@ class ProgramPanel(QWidget):
         self._step_btn.clicked.connect(self._single_step)
         row2.addWidget(self._step_btn)
         self._reset_btn = QPushButton("Reset PC", self)
+        self._reset_btn.setAccessibleName("Reset program counter")
         self._reset_btn.setToolTip("Rewind the program counter to the top")
         self._reset_btn.clicked.connect(self._reset)
         row2.addWidget(self._reset_btn)
@@ -126,7 +129,7 @@ class ProgramPanel(QWidget):
         if keypad is None:
             self._recording = False
             self._record_btn.setChecked(False)
-            self._set_status("No calculator to record from.")
+            self._fail("No calculator to record from")
             return
         if checked and not self._recording:
             # Arm: wrap the keypad's press so each press is also appended.
@@ -141,7 +144,7 @@ class ProgramPanel(QWidget):
             keypad.press = _recording_press
             self._recording = True
             self._record_btn.setChecked(True)
-            self._set_status("Recording — every key you press is captured.")
+            self._set_status("Recording, every key you press is kept.")
         elif not checked and self._recording:
             # Disarm: restore the original bound method.
             if self._orig_press is not None:
@@ -149,7 +152,7 @@ class ProgramPanel(QWidget):
             self._orig_press = None
             self._recording = False
             self._record_btn.setChecked(False)
-            self._set_status(f"Recorded {len(self._program)} step(s).")
+            self._set_status(f"Recorded {self._steps(len(self._program))}")
         self._refresh()
 
     def _clear(self) -> None:
@@ -163,7 +166,7 @@ class ProgramPanel(QWidget):
     def _ensure_runner(self) -> ProgramRunner | None:
         keypad = self._keypad()
         if keypad is None:
-            self._set_status("No calculator to run against.")
+            self._fail("No calculator to run on")
             return None
         if self._runner is None or self._runner.keypad is not keypad:
             self._runner = ProgramRunner(
@@ -172,7 +175,7 @@ class ProgramPanel(QWidget):
 
     def _run(self) -> None:
         if not len(self._program):
-            self._set_status("Program is empty — record some keys first.")
+            self._fail("Program is empty, record some keys first")
             return
         runner = self._ensure_runner()
         if runner is None:
@@ -182,16 +185,17 @@ class ProgramPanel(QWidget):
             result = runner.run()
         except ProgramError as exc:
             self._refresh_lcd()
-            self._set_status(f"Stopped: {exc}")
+            self._fail(f"Stopped: {speech.clean(str(exc))}")
             self._refresh(runner.pc)
             return
         self._refresh_lcd()
-        self._set_status(f"Ran {result.steps} step(s) — {result.message or 'done'}.")
+        self._set_status(f"{self._shown()}, ran {self._steps(result.steps)}, "
+                         f"{speech.clean(result.message) or 'done'}")
         self._refresh(runner.pc)
 
     def _single_step(self) -> None:
         if not len(self._program):
-            self._set_status("Program is empty — record some keys first.")
+            self._fail("Program is empty, record some keys first")
             return
         runner = self._ensure_runner()
         if runner is None:
@@ -200,14 +204,14 @@ class ProgramPanel(QWidget):
             advanced = runner.step()
         except ProgramError as exc:
             self._refresh_lcd()
-            self._set_status(f"Stopped: {exc}")
+            self._fail(f"Stopped: {speech.clean(str(exc))}")
             self._refresh(runner.pc)
             return
         self._refresh_lcd()
         if advanced:
-            self._set_status(f"Stepped to instruction {runner.pc + 1}.")
+            self._set_status(f"{self._shown()}, next is step {runner.pc + 1}")
         else:
-            self._set_status("End of program — press Reset PC to run again.")
+            self._set_status("End of program, press Reset PC to run again")
         self._refresh(runner.pc)
 
     def _reset(self) -> None:
@@ -220,14 +224,28 @@ class ProgramPanel(QWidget):
     # -- view --------------------------------------------------------------
 
     def _set_status(self, text: str) -> None:
+        """Show and announce an outcome."""
         self._status.setText(text)
+        speech.say_result(self, text)
+
+    def _fail(self, text: str) -> None:
+        self._status.setText(text)
+        speech.say_error(self, text)
+
+    @staticmethod
+    def _steps(count: int) -> str:
+        return f"{count} step{'' if count == 1 else 's'}"
+
+    def _shown(self) -> str:
+        """The number on the calculator's display, in words."""
+        return speech.spoken_number(self._keypad().display())
 
     def _refresh(self, pc: int | None = None) -> None:
         self._listing.clear()
         for line in self._program.listing():
             self._listing.addItem(line)
         if not self._program.listing():
-            self._listing.addItem("(empty — press Record)")
+            self._listing.addItem("Empty, press Record")
         if pc is not None and 0 <= pc < self._listing.count():
             self._listing.setCurrentRow(pc)
         # Enable/disable controls to match state.

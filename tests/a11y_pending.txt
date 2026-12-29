@@ -1,9 +1,5 @@
 # Files under abax/gui whose controls are not all named yet, one per line.
 # Finish a file, delete its line. The list must be empty before the release.
-calc/calculator_panel.py
-# image_faceplate.py cannot be built in a test; it has a name, no description.
-calc/image_faceplate.py
-calc/ti_faceplate.py
 chart_overlay.py
 command_palette.py
 console/pyconsole.py

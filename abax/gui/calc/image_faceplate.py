@@ -18,6 +18,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from . import speech
+from .faceplate import SpokenKeypad, _build_keymap, _button_for_event
 from .._qtcompat import (
     QColor,
     QFont,
@@ -127,20 +129,19 @@ def _deep_find_model(root: "Path", model: str, max_depth: int = 4) -> "Path | No
     return None
 
 
-class ImageFaceplate(QWidget):
+class ImageFaceplate(SpokenKeypad, QWidget):
     """Image-composited faceplate over a abax keypad (press/display interface)."""
 
     def __init__(self, keypad, asset_dir, parent: "QWidget | None" = None,
                  legends=None) -> None:
         super().__init__(parent)
-        from .faceplate import _build_keymap
-
         self._keypad = keypad
         self._layout: Layout = parse_layout(asset_dir)
         self._base = self._compose_base()
         self._scale = 1.0
         self._ox = self._oy = 0
         self._pressed = None
+        self._legends = legends or {}
         # keyboard / numpad entry: PC key -> button number (from the model legends)
         self._keymap = _build_keymap(legends) if legends else {}
         self._labels = ({p: n for n, (p, _g, _b) in legends.items()}
@@ -149,6 +150,8 @@ class ImageFaceplate(QWidget):
         self.setObjectName("voyagerImageFaceplate")
         self.setAccessibleName("Voyager-style RPN calculator")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._describe()
+        self._name_keys([btn.number for btn in self._layout.buttons])
 
         self._lcd = QLabel(self)
         self._lcd.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -210,6 +213,8 @@ class ImageFaceplate(QWidget):
         self._lcd.setGeometry(self._canvas_rect(
             lay.lcd_x + ix, lay.lcd_y + iy,
             lay.lcd_w - 2 * ix, lay.lcd_h - 2 * iy))
+        self._key_buttons.place([self._canvas_rect(b.x, b.y, b.w, b.h)
+                                 for b in lay.buttons if b.number in self._named])
 
     def _canvas_rect(self, x, y, w, h) -> QRect:
         s = self._scale
@@ -228,15 +233,19 @@ class ImageFaceplate(QWidget):
     # -- keypad wiring ------------------------------------------------------
     def _refresh_lcd(self) -> None:
         self._lcd.setText(self._keypad.display())
+        self._name_display()
 
     def _press(self, number: int) -> None:
+        legend = self._active_legend(number)
         self._keypad.press(number)
         self._refresh_lcd()
         self.update()
+        self._say_press(legend)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
-        from .faceplate import _button_for_event
-
+        if speech.is_read_key(event):
+            speech.read_display(self)
+            return
         btn = _button_for_event(event, self._keymap, self._labels)
         if btn is not None:
             self._press(btn)
@@ -247,6 +256,7 @@ class ImageFaceplate(QWidget):
     def set_model(self, keypad, asset_dir) -> None:
         self._keypad = keypad
         self._layout = parse_layout(asset_dir)
+        self._name_keys([btn.number for btn in self._layout.buttons])
         self._base = self._compose_base()
         self._recompute_geometry()
         self._refresh_lcd()
@@ -285,4 +295,5 @@ class ImageFaceplate(QWidget):
             painter.fillRect(self._canvas_rect(
                 self._pressed.x, self._pressed.y,
                 self._pressed.w, self._pressed.h), QColor(0, 0, 0, 70))
+        speech.paint_focus(painter, self)
         painter.end()

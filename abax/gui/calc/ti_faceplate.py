@@ -7,13 +7,14 @@ hit-tested against key rectangles. One brain
 (:class:`abax.core.calc.ti_engine.TIEngine`) drives a home screen, a Y= editor, a
 graph (with a live TRACE cursor), or a table.
 
-The 82/83/84 (and the colour 84 Plus CE) differ only by a cosmetic SKIN — case
-colour, model name, the TI-82's ``RANGE`` vs ``WINDOW`` label, and whether the
-screen is the classic mono LCD or the CE colour panel.
+The 82/83/84 (and the color 84 Plus CE) differ only by a cosmetic SKIN — case
+color, model name, the TI-82's ``RANGE`` vs ``WINDOW`` label, and whether the
+screen is the classic mono LCD or the CE color panel.
 """
 
 from __future__ import annotations
 
+from . import speech
 from .._qtcompat import (
     QBrush,
     QColor,
@@ -29,10 +30,11 @@ from .._qtcompat import (
     Qt,
     QWidget,
 )
+from ..chart_access import make_described, set_description
 from ...core.calc.ti_engine import SCREEN_H, SCREEN_W, TIEngine
 from ...core.graphing import compile_expr
 
-# Per-model skin: (display name, body colour, accent, window-key label, colour screen?).
+# Per-model skin: (display name, body color, accent, window-key label, color screen?).
 SKINS = {
     "ti83": ("TI-83 Plus", "#34373d", "#9fb4cc", "WINDOW", False),
     "ti82": ("TI-82", "#3a3a32", "#bdbd8a", "RANGE", False),
@@ -40,17 +42,17 @@ SKINS = {
     "ti84ce": ("TI-84 Plus CE", "#7a1f2b", "#f0a6ad", "WINDOW", True),
 }
 
-_LCD_BG = QColor(0xc6, 0xd4, 0xbe)   # classic greenish-grey mono LCD
+_LCD_BG = QColor(0xc6, 0xd4, 0xbe)   # classic greenish-gray mono LCD
 _LCD_INK = QColor(0x14, 0x18, 0x12)
-_CE_BG = QColor(0xff, 0xff, 0xff)    # CE colour screen
-_TRACE_COLOURS = [QColor("#0050ef"), QColor("#d80073"), QColor("#008a00"),
+_CE_BG = QColor(0xff, 0xff, 0xff)    # CE color screen
+_TRACE_COLORS = [QColor("#0050ef"), QColor("#d80073"), QColor("#008a00"),
                   QColor("#a800ff"), QColor("#e07000"), QColor("#00a0a0")]
 
-# Per-skin key-cap colours by kind. `second` is also the colour of the 2nd
-# legends printed above each key, so the model's 2nd colour stays consistent.
+# Per-skin key-cap colors by kind. `second` is also the color of the 2nd
+# legends printed above each key, so the model's 2nd color stays consistent.
 #   TI-83 Plus: yellow 2nd, green ALPHA, blue setup/math/ENTER/arrow keys.
-#   TI-82:      blue accents, grey ALPHA.   TI-84: blue 2nd + accents, green ALPHA.
-#   TI-84 CE:   teal 2nd, green ALPHA, grey keys.
+#   TI-82:      blue accents, gray ALPHA.   TI-84: blue 2nd + accents, green ALPHA.
+#   TI-84 CE:   teal 2nd, green ALPHA, gray keys.
 _SKIN_COLORS = {
     "ti83":   {"second": "#f0cf3a", "alpha": "#5cbf6a", "accent": "#2f6fb0",
                "func": "#4a4e57", "num": "#cdd1d7"},
@@ -64,7 +66,7 @@ _SKIN_COLORS = {
 
 
 def _text_color(hexc: str) -> QColor:
-    """Black or white cap text, by the cap colour's luminance."""
+    """Black or white cap text, by the cap color's luminance."""
     c = QColor(hexc)
     lum = 0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()
     return QColor("#141414") if lum > 165 else QColor("#f4f4f6")
@@ -74,6 +76,7 @@ _CANVAS_W, _CANVAS_H = 360, 604
 _SCR_X, _SCR_Y, _SCR_W, _SCR_H = 30, 36, 300, 150
 _COLX = [20, 88, 156, 224, 292]
 _KW, _KH = 52, 30
+
 
 class _Key:
     __slots__ = ("x", "y", "w", "h", "label", "action", "second_label",
@@ -177,6 +180,11 @@ _ALPHA = {
     "0": " ", ".": ":",
 }
 
+_SYNTAX = "ERR: SYNTAX"         # what the engine answers to a bad expression
+
+# Actions that show something new without changing the screen's mode.
+_MOVES = frozenset({"@up", "@down", "@left", "@right", "@enter", "@zoom", "@window"})
+
 # A friendlier note per stubbed key (falls back to the bare label).
 _STUB_MSG = {
     "@statplot": "STAT PLOT: no plotting subsystem",
@@ -242,9 +250,9 @@ class TIScreen(QWidget):
     def _bg(self) -> QColor:
         return _CE_BG if self._fp.color else _LCD_BG
 
-    def _trace_colour(self, idx: int) -> QColor:
+    def _trace_color(self, idx: int) -> QColor:
         if self._fp.color:
-            return _TRACE_COLOURS[(idx - 1) % len(_TRACE_COLOURS)]
+            return _TRACE_COLORS[(idx - 1) % len(_TRACE_COLORS)]
         return _LCD_INK
 
     def paintEvent(self, _event) -> None:  # noqa: N802
@@ -303,7 +311,7 @@ class TIScreen(QWidget):
             y += step
             cur = (i == self._fp.y_index)
             text = self._fp.input if cur else self._fp.engine.get_function(i)
-            p.setPen(QPen(self._trace_colour(i), 1))
+            p.setPen(QPen(self._trace_color(i), 1))
             marker = "►" if cur else " "
             p.drawText(6, y, f"{marker}Y{i}={text}{'_' if cur else ''}")
 
@@ -364,7 +372,7 @@ class TIScreen(QWidget):
             p.drawLine(int(axes["y_axis_col"] * sx), 0, int(axes["y_axis_col"] * sx), h)
         from .._qtcompat import QPointF
         for idx, pts in eng.graph_pixels().items():
-            p.setPen(QPen(self._trace_colour(idx), max(1.0, sx)))
+            p.setPen(QPen(self._trace_color(idx), max(1.0, sx)))
             last = None
             for px, py in pts:
                 X, Y = px * sx, py * sy
@@ -376,7 +384,7 @@ class TIScreen(QWidget):
             if pt is not None:
                 x, y, px, py = pt
                 cx, cy = px * sx, py * sy
-                p.setPen(QPen(self._trace_colour(self._fp.trace_fn), 1))
+                p.setPen(QPen(self._trace_color(self._fp.trace_fn), 1))
                 p.drawLine(QPointF(cx - 5, cy), QPointF(cx + 5, cy))
                 p.drawLine(QPointF(cx, cy - 5), QPointF(cx, cy + 5))
                 p.setFont(self._font(12))
@@ -413,8 +421,102 @@ class TIFaceplate(QWidget):
         self._base = self._compose_base()
         self.setMinimumSize(_CANVAS_W // 2, _CANVAS_H // 2)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        name = f"{self._skin[0]} graphing calculator"
+        self.setAccessibleName(name)
+        self.setAccessibleDescription(
+            "Space reads the screen. Type an expression, then Enter. "
+            "Arrow keys move in menus, the Y equals editor and trace.")
         self._screen = TIScreen(self)
+        # The screen is where the words are; the keyboard stays on the face.
+        make_described(self._screen, f"{self._skin[0]} screen")
+        self._screen.setFocusProxy(self)
+        self._key_buttons = speech.KeyButtons(self, [
+            (speech.words_for(k.label), self._other_uses(k),
+             lambda k=k: self._press(k.action, k.second)) for k in self._keys])
+        self._describe_screen()
         self._recompute_geometry()
+
+    # -- words -------------------------------------------------------------
+
+    @staticmethod
+    def _other_uses(key: "_Key") -> str:
+        """What 2nd and ALPHA make of ``key``."""
+        uses = []
+        if key.second_label:
+            uses.append(f"Second {speech.words_for(key.second_label)}")
+        if key.action in _ALPHA:
+            uses.append(f"Alpha {speech.words_for(_ALPHA[key.action])}")
+        return ", ".join(uses)
+
+    def _screen_words(self) -> str:
+        if self.mode == "menu":
+            name, items = self._menu["tabs"][self._menu["tab"]]
+            sel = self._menu["sel"]
+            return (f"{speech.words_for(items[sel][0])}, item {sel + 1} of "
+                    f"{len(items)}, {speech.words_for(name)} menu")
+        if self.mode == "yeditor":
+            return (f"Y{self.y_index} equals "
+                    f"{speech.spoken_text(self.input) or 'nothing'}")
+        if self.mode == "trace":
+            if not self.engine.get_function(self.trace_fn):
+                return "Trace, no function entered"
+            point = self.trace_point()
+            if point is None:
+                return f"Y{self.trace_fn} is off the screen here"
+            return (f"Y{self.trace_fn}, X {self._num(point[0])}, "
+                    f"Y {self._num(point[1])}")
+        if self.mode == "graph":
+            drawn = [f"Y{i}" for i in range(1, 11) if self.engine.get_function(i)]
+            win = self.engine.window
+            return (f"Graph of {', '.join(drawn) or 'nothing'}, "
+                    f"X {self._num(win.xmin)} to {self._num(win.xmax)}, "
+                    f"Y {self._num(win.ymin)} to {self._num(win.ymax)}")
+        if self.mode == "table":
+            head, *rows = self.engine.table(0, 1, 7)
+            return "Table. " + ". ".join(
+                ", ".join(f"{h} {speech.spoken_number(c)}" for h, c in zip(head, row))
+                for row in rows)
+        if self.input:
+            return f"Entry {speech.spoken_text(self.input)}"
+        history = self.engine.history()
+        return f"Answer {speech.spoken_number(history[-1][1])}" if history else "Empty"
+
+    @staticmethod
+    def _num(value: float) -> str:
+        return speech.spoken_number(f"{value:.4g}")
+
+    def display_words(self) -> str:
+        """The screen in words, with a waiting shift key or a message."""
+        said = [self._screen_words()]
+        if self.shift:
+            said.append("second is on")
+        if self.message:
+            said.append(self._message_words())
+        return ", ".join(said)
+
+    def _message_words(self) -> str:
+        known = {"DEG": "Degrees", "RAD": "Radians", "ALPHA": "Alpha is on",
+                 "A-LOCK": "Alpha lock is on", _SYNTAX: "Syntax error"}
+        return known.get(self.message) or speech.clean(self.message)
+
+    def _describe_screen(self) -> None:
+        set_description(self._screen, self._screen_words())
+
+    def _announce(self, action: str, mode: str, answers: int) -> None:
+        """Say what ``action`` led to; typing and shift keys are silent."""
+        self._describe_screen()
+        if self.message in ("ALPHA", "A-LOCK"):
+            return
+        if self.message in ("DEG", "RAD"):
+            speech.say_mode(self, self._message_words())
+        elif self.message:
+            speech.say_error(self, self._message_words())
+        elif len(self.engine.history()) > answers:
+            speech.say_result(
+                self, speech.spoken_number(self.engine.history()[-1][1]))
+        elif self.mode != "home" and (
+                self.mode != mode or action in _MOVES):
+            speech.say_result(self, self._screen_words())
 
     # -- interop -----------------------------------------------------------
 
@@ -424,6 +526,7 @@ class TIFaceplate(QWidget):
     def set_value(self, v: float) -> None:
         self.input = repr(v)
         self.mode = "home"
+        self._describe_screen()
         self._screen.update()
 
     def sizeHint(self) -> QSize:
@@ -461,7 +564,7 @@ class TIFaceplate(QWidget):
         cap = self._colors[key.kind]
         cap_c = QColor(cap)
         fg = _text_color(cap)
-        # 2nd legend printed above the key, on the body (matches the 2nd-key colour).
+        # 2nd legend printed above the key, on the body (matches the 2nd-key color).
         if key.second_label:
             lf = QFont(); lf.setPointSizeF(6.2)
             p.setFont(lf); p.setPen(QColor(self._colors["second"]))
@@ -496,6 +599,8 @@ class TIFaceplate(QWidget):
         self._oy = int((self.height() - _CANVAS_H * self._scale) / 2)
         self._screen.setGeometry(self._canvas_rect(_SCR_X + 3, _SCR_Y + 3,
                                                    _SCR_W - 6, _SCR_H - 6))
+        self._key_buttons.place([self._canvas_rect(k.x, k.y, k.w, k.h)
+                                 for k in self._keys])
 
     def _canvas_rect(self, x, y, w, h) -> QRect:
         s = self._scale
@@ -523,6 +628,7 @@ class TIFaceplate(QWidget):
         if self._pressed is not None:
             k = self._pressed
             p.fillRect(self._canvas_rect(k.x, k.y, k.w, k.h), QColor(0, 0, 0, 70))
+        speech.paint_focus(p, self)
         p.end()
 
     # -- mouse -------------------------------------------------------------
@@ -583,6 +689,7 @@ class TIFaceplate(QWidget):
                 self.input += ch
                 if self.alpha != "lock":
                     self.alpha = ""
+                self._describe_screen()
                 self.update()
                 return
             if primary not in ("@alpha", "@2nd"):
@@ -593,6 +700,11 @@ class TIFaceplate(QWidget):
             self._do(primary)
 
     def _do(self, action: str) -> None:
+        mode, answers = self.mode, len(self.engine.history())
+        self._act(action)
+        self._announce(action, mode, answers)
+
+    def _act(self, action: str) -> None:
         if action == "@2nd":
             self.shift = "" if self.shift == "2nd" else "2nd"
             self.message = ""
@@ -685,7 +797,7 @@ class TIFaceplate(QWidget):
         if paste is not None:
             self.input += paste
         else:
-            self.message = label
+            self.message = f"{speech.words_for(label)} is not available"
 
     def _menu_key(self, action: str) -> None:
         m = self._menu
@@ -711,27 +823,31 @@ class TIFaceplate(QWidget):
                 self._menu_select()
         elif action in ("@graph", "@yedit", "@window", "@trace", "@table", "@zoom"):
             self._close_menu()
-            self._do(action)
+            self._act(action)
             return
         self._screen.update()
         self.update()
 
     def _enter(self) -> None:
         if self.mode == "yeditor":
-            self._commit_yslot()
+            if not self._commit_yslot():
+                self.message = f"Y{self.y_index} not stored, syntax error"
             self.y_index = self.y_index % 10 + 1
             self.input = self.engine.get_function(self.y_index)
         else:
-            self.engine.home_eval(self.input)
+            if self.engine.home_eval(self.input) == _SYNTAX and self.input.strip():
+                self.message = _SYNTAX
             self.input = ""
             self.mode = "home"
 
-    def _commit_yslot(self) -> None:
+    def _commit_yslot(self) -> bool:
+        """Store the slot being edited; False when it does not compile."""
         if self.mode == "yeditor":
             try:
                 self.engine.set_function(self.y_index, self.input)
             except Exception:
-                pass
+                return False
+        return True
 
     def _cycle_zoom(self) -> None:
         order = ["standard", "decimal", "fit"]
@@ -761,7 +877,9 @@ class TIFaceplate(QWidget):
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         text, key = event.text(), event.key()
-        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+        if speech.is_read_key(event):
+            speech.read_display(self)
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self._do("@enter")
         elif key == Qt.Key.Key_Backspace:
             self._do("@del")
@@ -779,6 +897,7 @@ class TIFaceplate(QWidget):
             # A physical letter key types the upper-case variable (A-Z).
             self.message = ""
             self.input += text.upper()
+            self._describe_screen()
             self.update()
         else:
             super().keyPressEvent(event)
