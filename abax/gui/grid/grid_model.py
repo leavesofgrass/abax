@@ -38,6 +38,29 @@ _NO_PARENT = QModelIndex()
 _MISS = object()
 
 
+# How a conditional-format rule reads aloud; {a} and {b} are its values.
+_RULE_WORDS = {
+    ">": "greater than {a}", "<": "less than {a}",
+    ">=": "at least {a}", "<=": "at most {a}",
+    "==": "equal to {a}", "!=": "not equal to {a}",
+    "between": "between {a} and {b}",
+    "contains": "contains {a}", "beginswith": "begins with {a}",
+    "endswith": "ends with {a}", "regex": "matches pattern {a}",
+    "blank": "blank", "notblank": "not blank",
+    "duplicate": "duplicate", "unique": "unique",
+    "above_avg": "above average", "below_avg": "below average",
+    "top_n": "top {a}", "bottom_n": "bottom {a}",
+    "top_pct": "top {a} percent", "bottom_pct": "bottom {a} percent",
+    "colorscale": "color scale", "colorscale3": "color scale",
+}
+
+
+def rule_words(rule) -> str:
+    """A conditional-format rule in words, such as ``greater than 100``."""
+    return _RULE_WORDS.get(rule.kind, str(rule.kind)).format(
+        a=rule.value, b=rule.value2)
+
+
 class AbaxTableModel(QAbstractTableModel):
     def __init__(self, window) -> None:
         super().__init__()
@@ -113,13 +136,17 @@ class AbaxTableModel(QAbstractTableModel):
             return f"{ref} {shown}" if shown else ref
         if role == role_e.AccessibleDescriptionRole:
             # Extra spoken detail: the underlying formula (so a formula cell is
-            # distinguishable from a literal by ear) and whether it has a comment.
+            # distinguishable from a literal by ear), whether it has a comment, and
+            # which conditional formats matched, so a color is never the only sign.
             parts = []
             raw = sheet.get_raw(r, c)
             if raw.startswith("="):
                 parts.append(f"formula {raw}")
             if sheet.get_comment(r, c):
                 parts.append("has comment")
+            matched = self._matched_words(r, c)
+            if matched:
+                parts.append("format: " + "; ".join(matched))
             return ", ".join(parts) if parts else None
         if role not in (role_e.BackgroundRole, role_e.ForegroundRole,
                         role_e.FontRole, role_e.TextAlignmentRole):
@@ -179,7 +206,7 @@ class AbaxTableModel(QAbstractTableModel):
     def _cond_style(self, r: int, c: int):
         """Conditional-format style for one cell, computed on demand + cached.
 
-        Returns a ``CondStyle`` (fill + text colour + bold/italic/underline) or
+        Returns a ``CondStyle`` (fill + text color + bold/italic/underline) or
         None. Only cells the view actually paints ever hit ``style_at``, so a rule
         over a 20k-cell range costs nothing until those cells scroll into view.
         """
@@ -196,6 +223,31 @@ class AbaxTableModel(QAbstractTableModel):
             cache[key] = hit
         return hit
 
+    def _matched_words(self, r: int, c: int) -> list[str]:
+        """Each conditional format that matches the cell, in words. Asked for
+        only by assistive technology, one cell at a time, so not cached."""
+        if not self._cond_rules:
+            return []
+        from ...core.format.condformat import style_at
+
+        sheet, words = self._sheet(), []
+        for rule in self._cond_rules:
+            if style_at(sheet, [rule], r, c, self._scale_ctx) is None:
+                continue
+            text = rule_words(rule)
+            if rule.kind in ("colorscale", "colorscale3"):
+                low, high = self._scale_ctx[id(rule)]
+                value = float(sheet.get_value(r, c))
+                if low == high:
+                    text += ", all values equal"
+                elif value in (low, high):
+                    text += ", lowest" if value == low else ", highest"
+                else:
+                    share = round(100.0 * (value - low) / (high - low))
+                    text += f", {min(99, max(1, share))} percent"
+            words.append(text)
+        return words
+
     def refresh(self) -> None:
         """Rebuild the lazy conditional-format state + extent and repaint,
         preserving the selection.
@@ -208,7 +260,7 @@ class AbaxTableModel(QAbstractTableModel):
 
         sheet = self._sheet()
         self._cond_rules = sheet.cond_rules or []
-        # Range-aware rules (colour scales, top/bottom, above-average, duplicate…)
+        # Range-aware rules (color scales, top/bottom, above-average, duplicate…)
         # need a one-time range scan; scale_context skips the per-cell kinds itself,
         # so passing every rule is cheap and always correct.
         self._scale_ctx = scale_context(sheet, self._cond_rules)

@@ -15,7 +15,6 @@ dialogs/border_dialog.py
 dialogs/budget_dialog.py
 dialogs/business_chart_dialog.py
 dialogs/clipboard_dialog.py
-dialogs/condformat_dialog.py
 dialogs/convert_dialog.py
 dialogs/dataframe_dialog.py
 dialogs/deptrace_dialog.py

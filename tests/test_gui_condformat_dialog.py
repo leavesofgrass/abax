@@ -42,7 +42,7 @@ def test_every_kind_reshapes_without_error(win):
     dlg = _dialog(win)
     for i in range(dlg._kind.count()):
         dlg._kind.setCurrentIndex(i)  # fires _on_kind
-    # After a scale kind, the max-colour row is visible; after a solid kind it isn't.
+    # After a scale kind, the high-end color row is visible; after a solid kind it isn't.
     dlg._kind.setCurrentIndex(dlg._kind.findData("colorscale"))
     assert dlg._color2_btn.isVisibleTo(dlg)
     dlg._kind.setCurrentIndex(dlg._kind.findData(">"))
@@ -75,9 +75,9 @@ def test_accept_three_color_scale_uses_three_colors(win):
 
     rule = sheet.cond_rules[0]
     assert rule.kind == "colorscale3"
-    assert rule.value == "#111111"    # min colour
-    assert rule.value2 == "#222222"   # max colour
-    assert rule.color == "#333333"    # midpoint colour
+    assert rule.value == "#111111"    # low end
+    assert rule.value2 == "#222222"   # high end
+    assert rule.color == "#333333"    # middle
 
 
 def test_accept_regex_with_css(win):
