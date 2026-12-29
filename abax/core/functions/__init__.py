@@ -13,12 +13,17 @@ this module assembles the registries. User macros extend FUNCTIONS at runtime.
 # ruff: noqa: F405  (names come from the `import *` lines below)
 from __future__ import annotations
 
+import importlib
+import logging
 import math
+from contextlib import contextmanager
 from typing import Any, Callable
 
 from .builtins import *  # noqa: F403
 from .helpers import *  # noqa: F403
 from .rf import *  # noqa: F403
+
+_logger = logging.getLogger(__name__)
 
 # --- registries ------------------------------------------------------------
 
@@ -284,24 +289,38 @@ _arrayfuncs.register(FUNCTIONS)
 
 # Excel/Gnumeric-parity function packs — each a pure-stdlib core module that
 # registers its own names (math/trig/info, statistics + distributions, text +
-# date/time, financial, engineering + database). Optional at import: a missing
-# pack is skipped so a partial checkout still loads.
+# date/time, financial, engineering + database). A pack that breaks costs its own
+# functions, never the engine: _loading records the failure and moves on.
+
+#: Every pack abax tried to load, and ``{pack: reason}`` for those that failed.
+#: ``abax doctor`` reports both.
+FUNCTION_PACKS: list[str] = []
+PACK_FAILURES: dict[str, str] = {}
+
+
+@contextmanager
+def _loading(pack: str):
+    """Import and register one pack inside this, so a failure is kept and logged."""
+    FUNCTION_PACKS.append(pack)
+    try:
+        yield
+    except Exception as exc:  # noqa: BLE001 — a broken pack must not kill the engine
+        PACK_FAILURES[pack] = f"{type(exc).__name__}: {exc}"
+        _logger.warning("function pack %s did not load: %s", pack, PACK_FAILURES[pack])
+        _logger.debug("function pack %s", pack, exc_info=True)
+
+
 for _pack in ("math_fns", "stats_dist", "text_datetime_fns", "finance_fns",
               "finance_bonds", "engineering_fns", "gnumeric_fns", "gnumeric_math",
               "gnumeric_stats", "excel_modern", "dist_dotted", "regex_fns",
               "livefuncs", "sparkcell", "livearray"):
-    try:
-        _mod = __import__(f"abax.core.{_pack}", fromlist=["register"])
-        _mod.register(FUNCTIONS)
-    except Exception:  # noqa: BLE001 — a broken/absent pack must not kill the engine
-        pass
+    with _loading(_pack):
+        importlib.import_module(f"abax.core.{_pack}").register(FUNCTIONS)
 
 # The amateur-radio logging pack lives under core.science (ISDUPE / QSOPOINTS).
-try:
+with _loading("hamlog"):
     from ..science import hamlog as _hamlog  # noqa: E402
     _hamlog.register(FUNCTIONS)
-except Exception:  # noqa: BLE001
-    pass
 
 # Modern dotted aliases (Excel 2010+) for functions that already exist under their
 # legacy name with an identical signature — point both names at the same callable.
@@ -322,17 +341,13 @@ for _dotted, _canon in {
 # calling convention: they receive the raw argument AST plus an EvalContext (the
 # calling cell + resolver), so they can see references rather than values.
 CONTEXT_FUNCTIONS: dict = {}
-try:
+with _loading("reffuncs"):
     from .. import reffuncs as _reffuncs  # noqa: E402
     _reffuncs.register(CONTEXT_FUNCTIONS)
-except Exception:  # noqa: BLE001
-    pass
 
 # LET / LAMBDA and the functional array helpers (MAP/REDUCE/SCAN/BYROW/BYCOL/
 # MAKEARRAY) also use the context convention — they evaluate sub-expressions
 # under name bindings carried on the EvalContext.
-try:
+with _loading("lambda_fns"):
     from .. import lambda_fns as _lambda_fns  # noqa: E402
     _lambda_fns.register(CONTEXT_FUNCTIONS)
-except Exception:  # noqa: BLE001
-    pass
