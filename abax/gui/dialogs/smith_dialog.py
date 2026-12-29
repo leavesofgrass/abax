@@ -7,13 +7,14 @@ plots the load's reflection coefficient Γ with its constant-VSWR circle, report
 lossless L-network that brings the *complex* load to Z0 — including the load's
 reactance, which the previous version ignored. Choose a solution to draw its
 path: a series element moves along a constant-resistance circle, a shunt
-element along a constant-conductance circle, ending at the chart centre.
+element along a constant-conductance circle, ending at the chart center.
 
-Accessibility: the chart is keyboard-focusable, labelled, and carries a written
+Accessibility: the chart is keyboard-focusable, labeled, and carries a written
 description of everything drawn (updated on every change, and announced to
-assistive technology); the readout is a read-only text area a screen reader
-can move through line by line. Colours come from the theme palette, and every
-mark on the chart is also labelled in text.
+assistive technology); the arrow keys step along the match, one element at a
+time, speaking the element, the impedance and the VSWR; the readout is a read-only text area a screen reader
+can move through line by line. Colors come from the theme palette, and every
+mark on the chart is also labeled in text.
 """
 
 from __future__ import annotations
@@ -21,8 +22,6 @@ from __future__ import annotations
 import math
 
 from .._qtcompat import (
-    QAccessible,
-    QAccessibleEvent,
     QBrush,
     QColor,
     QComboBox,
@@ -42,6 +41,8 @@ from .._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
+from ..announce import ERROR, RESULT, announcer_for
+from ..chart_access import make_described, set_description
 from ...core.science import rf
 
 _R_CIRCLES = (0.2, 0.5, 1.0, 2.0, 5.0)
@@ -63,11 +64,53 @@ def describe_solution(i: int, sol: dict) -> str:
     """One matching network in words, source-side element last."""
     if sol["topology"] == "none":
         return "Already matched: no network needed"
+    for one, other in (("series", "shunt"), ("shunt", "series")):
+        if sol[other]["type"] == "none":
+            return f"{i}: {one} {fmt_component(sol[one])} at the load"
     if sol["topology"] == "shunt-at-load":
         return (f"{i}: shunt {fmt_component(sol['shunt'])} across the load, then series "
                 f"{fmt_component(sol['series'])} toward the source")
     return (f"{i}: series {fmt_component(sol['series'])} at the load, then shunt "
             f"{fmt_component(sol['shunt'])} toward the source")
+
+
+def _number(value: float) -> str:
+    """One decimal, or two figures when that would round a small value away."""
+    if abs(value) < 1e-6:
+        return "0"
+    return f"{round(value, 1):g}" if abs(value) >= 1.0 else f"{value:.2g}"
+
+
+def say_impedance(z: complex) -> str:
+    """``75 plus j25 ohms``."""
+    size = _number(abs(z.imag))
+    sign = "minus" if z.imag < 0 and size != "0" else "plus"
+    return f"{_number(z.real)} {sign} j{size} ohms"
+
+
+def say_vswr(z: complex, z0: float) -> str:
+    vswr = rf.vswr_from_gamma(abs(rf.reflection_coefficient(z, z0)))
+    return f"VSWR {vswr:.2f} to 1" if vswr < 1e6 else "VSWR infinite"
+
+
+def match_stops(zl: complex, sol: dict) -> list[tuple[str, complex]]:
+    """The load, then each element added on the way to Z0, with the impedance
+    reached: ``[("Load", z), ("Shunt inductor 512 nH", z), ...]``."""
+    order = (("shunt", "series") if sol["topology"] == "shunt-at-load"
+             else ("series", "shunt"))
+    stops, z = [("Load", zl)], zl
+    for place in order:
+        part = sol[place]
+        if part["type"] == "none":
+            continue
+        if place == "series":
+            z = z + 1j * sol["series_x"]
+        else:
+            z = 1.0 / (1.0 / z + 1j * sol["shunt_b"])
+        word = "inductor" if part["type"] == "L" else "capacitor"
+        value = fmt_component(part).split(" = ")[1].replace("µ", "u")
+        stops.append((f"{place.capitalize()} {word} {value}", z))
+    return stops
 
 
 def analyse(r: float, x: float, z0: float, freq_hz: float) -> dict:
@@ -101,8 +144,8 @@ def analyse(r: float, x: float, z0: float, freq_hz: float) -> dict:
     ]
     lines += ([f"  {describe_solution(i, s)}" for i, s in enumerate(sols, 1)]
               or [f"  (none: {match_error or 'no lossless L-network exists'})"])
-    where = ("the centre (matched)" if mag < 1e-9 else
-             f"{mag:.2f} of the way from the centre to the edge, at {ang:.0f}°, in the "
+    where = ("the center (matched)" if mag < 1e-9 else
+             f"{mag:.2f} of the way from the center to the edge, at {ang:.0f} degrees, in the "
              f"{'upper (inductive)' if g.imag > 0 else 'lower (capacitive)' if g.imag < 0 else 'resistive'} "
              "half")
     desc = (f"Smith chart for a load of {r:g} {'plus' if x >= 0 else 'minus'} j{abs(x):g} "
@@ -110,42 +153,62 @@ def analyse(r: float, x: float, z0: float, freq_hz: float) -> dict:
             f"The dashed constant-VSWR circle through it marks VSWR {vswr_txt}; "
             f"return loss {rl_txt}.")
     return {"gamma": g, "vswr": vswr, "solutions": sols, "paths": paths,
+            "load": zl, "z0": z0, "stops": [match_stops(zl, s) for s in sols],
             "lines": lines, "description": desc}
 
 
 class SmithChart(QWidget):
     """A focusable Smith-chart canvas: grid, load point, constant-VSWR circle,
-    and an optional match path, all labelled in text."""
+    and an optional match path, all labeled in text. The arrow keys step
+    along the path."""
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, window=None) -> None:
         super().__init__(parent)
+        self._win = window
         self.setMinimumSize(300, 300)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setAccessibleName("Smith chart")
+        make_described(self, "Smith chart")
+        self._stops: list[tuple[str, complex]] = []
+        self._z0 = 50.0
+        self._cursor = 0
         self._load: complex | None = None
         self._vswr_label = ""
         self._path: list[complex] = []
         self._path_label = ""
 
     def set_state(self, gamma: complex | None, vswr_label: str = "",
-                  path: list[complex] | None = None, path_label: str = "") -> None:
+                  path: list[complex] | None = None, path_label: str = "",
+                  stops: list[tuple[str, complex]] | None = None,
+                  z0: float = 50.0) -> None:
         self._load = gamma
         self._vswr_label = vswr_label
         self._path = list(path or [])
         self._path_label = path_label
+        self._stops = list(stops or [])
+        self._z0 = z0
+        self._cursor = 0
         self.update()
 
-    def set_description(self, text: str) -> None:
-        if text == self.accessibleDescription():
+    def reading(self) -> str:
+        """The step the cursor is on: element, impedance, VSWR."""
+        if not self._stops:
+            return "Nothing plotted"
+        name, z = self._stops[self._cursor]
+        return f"{name}, {say_impedance(z)}, {say_vswr(z, self._z0)}"
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        keys = Qt.Key
+        last = max(0, len(self._stops) - 1)
+        places = {keys.Key_Right: self._cursor + 1, keys.Key_Down: self._cursor + 1,
+                  keys.Key_Left: self._cursor - 1, keys.Key_Up: self._cursor - 1,
+                  keys.Key_Home: 0, keys.Key_End: last}
+        if event.key() not in places or event.modifiers() & (
+                Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier):
+            super().keyPressEvent(event)
             return
-        self.setAccessibleDescription(text)
-        self.setToolTip(text)
-        if QAccessible is not None and QAccessibleEvent is not None:
-            try:
-                QAccessible.updateAccessibility(
-                    QAccessibleEvent(self, QAccessible.Event.DescriptionChanged))
-            except Exception:  # noqa: BLE001
-                pass
+        event.accept()
+        self._cursor = min(last, max(0, places[event.key()]))
+        announcer_for(self._win).say(self.reading(), RESULT, source=self,
+                                     show=lambda _text: self.update())
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt override)
         p = QPainter(self)
@@ -179,7 +242,7 @@ class SmithChart(QWidget):
         p.drawPath(unit)
         p.drawLine(QPointF(cx - radius, cy), QPointF(cx + radius, cy))
 
-        # centre = matched to Z0
+        # center = matched to Z0
         p.setBrush(QBrush(ink))
         p.drawEllipse(QPointF(cx, cy), 2.5, 2.5)
         p.drawText(QPointF(cx + 5, cy + 14), "Z0")
@@ -215,6 +278,12 @@ class SmithChart(QWidget):
             p.drawText(pt + QPointF(8, -8), "Load")
 
         if self.hasFocus():
+            if self._stops:                         # the step cursor, and its words
+                z = self._stops[self._cursor][1]
+                p.setPen(QPen(ink, 1.5))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(xy(rf.reflection_coefficient(z, self._z0)), 8.0, 8.0)
+                p.drawText(QPointF(6, h - 6), self.reading())
             p.setPen(QPen(accent, 2.0))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRect(QRectF(1, 1, w - 2, h - 2))
@@ -235,7 +304,7 @@ class SmithDialog(QDialog):
     def _build(self) -> None:
         outer = QHBoxLayout(self)
         left = QVBoxLayout()
-        self._chart = SmithChart(self)
+        self._chart = SmithChart(self, window=self._win)
         left.addWidget(self._chart, 1)
         self._summary = QLabel(self)
         self._summary.setWordWrap(True)
@@ -251,17 +320,17 @@ class SmithDialog(QDialog):
         self._x = QLineEdit("25", self)
         self._z0 = QLineEdit("50", self)
         self._freq = QLineEdit("14.2", self)
-        for le, label, name in ((self._r, "Load &R (Ω):", "Load resistance in ohms"),
-                                (self._x, "Load &X (Ω):",
+        for le, label, name in ((self._r, "Load &R (ohms):", "Load resistance in ohms"),
+                                (self._x, "Load &X (ohms):",
                                  "Load reactance in ohms, positive inductive"),
-                                (self._z0, "&Z0 (Ω):", "System impedance in ohms"),
+                                (self._z0, "&Z0 (ohms):", "System impedance in ohms"),
                                 (self._freq, "&Frequency (MHz):", "Frequency in megahertz")):
             le.setAccessibleName(name)
             le.returnPressed.connect(self._plot)
             form.addRow(label, le)
         side.addLayout(form)
         btn = QPushButton("&Plot && match", self)
-        btn.clicked.connect(self._plot)
+        btn.clicked.connect(self._plot_pressed)
         side.addWidget(btn)
         self._solution = QComboBox(self)
         self._solution.setAccessibleName("Matching network to draw")
@@ -282,16 +351,33 @@ class SmithDialog(QDialog):
         zl = complex(float(self._r.text()), float(self._x.text()))
         return rf.reflection_coefficient(zl, z0)
 
-    def _plot(self) -> None:
+    def _plot_pressed(self) -> None:
+        """The Plot button: plot, and say what came of it."""
+        if not self._plot():
+            text, kind = self._summary.text(), ERROR
+        else:
+            res, kind = self._result, RESULT
+            found = sum(s["topology"] != "none" for s in res["solutions"])
+            text = say_vswr(res["load"], res["z0"]) + ", " + (
+                "already matched" if res["solutions"] and not found
+                else "no match found" if not found
+                else f"{found} match{'es' if found > 1 else ''} found")
+        announcer_for(self._win).say(text, kind, source=self, show=lambda _text: None)
+
+    def _plot(self) -> bool:
+        """Work out and draw the load; False if a field is not a usable number."""
         try:
             r, x, z0 = float(self._r.text()), float(self._x.text()), float(self._z0.text())
             freq = float(self._freq.text()) * 1e6
             res = analyse(r, x, z0, freq)
-        except (ValueError, ZeroDivisionError) as exc:
+        except (ValueError, ZeroDivisionError, OverflowError) as exc:
             msg = f"Enter numeric R, X, Z0 and frequency ({exc})."
+            self._result = None                     # the old load is no longer shown
             self._readout.setPlainText(msg)
             self._summary.setText(msg)
-            return
+            self._chart.set_state(None)
+            set_description(self._chart, msg)
+            return False
         self._result = res
         self._readout.setPlainText("\n".join(res["lines"]))
         self._solution.blockSignals(True)
@@ -303,6 +389,7 @@ class SmithDialog(QDialog):
         self._solution.setCurrentIndex(1 if self._solution.count() > 1 else 0)
         self._solution.blockSignals(False)
         self._draw_solution()
+        return True
 
     def _draw_solution(self) -> None:
         res = self._result
@@ -314,12 +401,18 @@ class SmithDialog(QDialog):
         desc = res["description"]
         if 0 <= idx < len(res["paths"]):
             sol_text = self._solution.currentText()
-            self._chart.set_state(res["gamma"], vswr_label, res["paths"][idx], f"match {idx + 1}")
+            stops = res["stops"][idx]
+            self._chart.set_state(res["gamma"], vswr_label, res["paths"][idx],
+                                  f"match {idx + 1}", stops, res["z0"])
             detail = sol_text.split(": ", 1)[-1]
-            desc += (f" Drawn in the accent colour: the path of match {idx + 1} "
-                     f"({detail}), from the load to the centre, where the load "
-                     "is matched to Z0.")
+            count = len(stops) - 1
+            desc += (f" Drawn in the accent color: the path of match {idx + 1} "
+                     f"({detail}). Starts at {say_impedance(stops[0][1])}, ends at "
+                     f"{say_impedance(stops[-1][1])}, {count} step{'s' * (count != 1)}. "
+                     "Left and Right arrows step along it, Home and End go to its ends.")
         else:
-            self._chart.set_state(res["gamma"], vswr_label)
+            self._chart.set_state(res["gamma"], vswr_label,
+                                  stops=[("Load", res["load"])], z0=res["z0"])
+            desc += " No match path drawn."
         self._summary.setText(desc)
-        self._chart.set_description(desc)
+        set_description(self._chart, desc)
