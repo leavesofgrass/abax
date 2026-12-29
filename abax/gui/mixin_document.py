@@ -114,7 +114,7 @@ class DocumentMixin:
         """
         r1, c1, r2, c2 = self._selected_bounds()
         if r1 == r2 and c1 == c2:
-            self._set_status("select two or more cells to merge", RESULT)
+            self._set_status("Error: select two or more cells to merge", ERROR)
             return
         self._doc.checkpoint("merge cells")
         self._doc.workbook.sheet.merge_cells(r1, c1, r2, c2)
@@ -136,7 +136,7 @@ class DocumentMixin:
                 if region is not None and region not in regions:
                     regions.append(region)
         if not regions:
-            self._set_status("no merged cells in the selection", RESULT)
+            self._set_status("Error: no merged cells in the selection", ERROR)
             return
         self._doc.checkpoint("unmerge cells")
         for mr1, mc1, _mr2, _mc2 in regions:

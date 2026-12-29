@@ -1178,6 +1178,9 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         listening to it yet.
         """
         announcer_for(self).say(msg, kind if self._built else ECHO, timeout_ms=timeout_ms)
+        # A command that changed the workbook reports it here, so this is
+        # where the saved-state label catches up with it.
+        self._update_status_cluster()
 
     def read_status(self) -> None:
         """Speak, and show again, the last error or result.

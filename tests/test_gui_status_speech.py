@@ -148,6 +148,26 @@ def test_errors_only_silences_results_and_keeps_errors(make, monkeypatch):
     assert rig.posted == [("Error: can't parse target: ???", True)]
 
 
+@pytest.mark.parametrize("action, said", [
+    ("merge_selection", "Error: select two or more cells to merge"),
+    ("unmerge_selection", "Error: no merged cells in the selection"),
+    ("export_iq_svg", "Error: select I (and Q) columns of numbers"),
+])
+def test_a_command_that_cannot_run_is_an_error_even_at_errors_only(make, action, said):
+    rig = make(announce_level="errors").show()
+    getattr(rig.win, action)()
+    assert rig.posted == [(said, True)]
+
+
+def test_the_saved_label_follows_a_change_made_behind_a_message(rig):
+    label = rig.win._sb_dirty
+    assert label.text() == "Saved"
+    rig.win._doc.mark_dirty()                  # as New project and its kin do
+    rig.win._set_status("project 'Plan' created", RESULT)
+    assert label.text() == "Unsaved"
+    assert label.accessibleDescription() == "Unsaved"
+
+
 def test_a_sheet_change_is_spoken_unless_the_tabs_have_the_focus(rig):
     wb = rig.win._doc.workbook
     wb.add_sheet("Two")

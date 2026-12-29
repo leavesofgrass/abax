@@ -191,7 +191,7 @@ class ToolsMixin:
                 qv = float(q) if isinstance(q, (int, float)) and not isinstance(q, bool) else 0.0
                 samples.append(complex(float(i), qv))
         if not samples:
-            self._set_status("select I (and Q) columns of numbers", RESULT)
+            self._set_status("Error: select I (and Q) columns of numbers", ERROR)
             return
         from ..core.science.svgaccess import make_accessible
 
