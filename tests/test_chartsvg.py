@@ -31,9 +31,8 @@ def test_line_svg_basic_and_legend():
     assert "My Lines" in svg
     # One data path per series.
     assert svg.count("<path") == len(series)
-    # One legend entry (a <rect swatch beyond the border rect) per series:
-    # legend swatches are the only rects besides background + border.
-    assert svg.count("<rect") == 2 + len(series)
+    # One legend entry (a sample of the series' own line) per series.
+    assert svg.count("data-legend=") == len(series)
 
 
 def test_line_svg_title_absent_by_default():
@@ -216,8 +215,8 @@ def test_ecdf_svg_steps_and_legend():
     assert "ECDF" in svg
     # One step path per series.
     assert svg.count("<path") == len(series)
-    # Legend swatches: background + border + one swatch per series.
-    assert svg.count("<rect") == 2 + len(series)
+    # One legend sample per series.
+    assert svg.count("data-legend=") == len(series)
     for name in ("A", "B"):
         assert name in svg
 

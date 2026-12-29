@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import types
+from pathlib import Path
 
 import pytest
 
@@ -26,7 +28,7 @@ def fake_chart(monkeypatch):
 
 @pytest.fixture
 def no_chart(monkeypatch):
-    # Stays red-capable once the real module exists: hide it from the import.
+    # A build that left the chart module out: hide it from the import.
     monkeypatch.delitem(sys.modules, "abax.cli_chart", raising=False)
 
     class _Hide:
@@ -82,8 +84,27 @@ def test_a_broken_chart_module_is_not_reported_as_missing(monkeypatch):
         app.main(["chart", "x.abax"])
 
 
-def test_chart_module_is_not_imported_by_other_commands(no_chart, capsys):
-    assert app.main(["--version"]) == 0
+def test_chart_command_is_there(capsys):
+    assert app.main(["chart"]) == 2
+    assert "Not available yet" not in capsys.readouterr().err
+
+
+def test_chart_module_is_not_imported_by_other_commands(tmp_path):
+    # A fresh process: here, app and maybe cli_chart are loaded already.
+    book = tmp_path / "a.csv"
+    book.write_text("1,2\n", encoding="utf-8")
+    code = (
+        "import sys\n"
+        "from abax import app\n"
+        "for argv in (['--version'], ['view', sys.argv[1]]):\n"
+        "    assert app.main(argv) == 0\n"
+        "    assert 'abax.cli_chart' not in sys.modules, argv\n"
+        "app.main(['chart', sys.argv[1]])\n"
+        "assert 'abax.cli_chart' in sys.modules\n")
+    done = subprocess.run([sys.executable, "-B", "-c", code, str(book)],
+                          cwd=Path(app.__file__).parents[1], capture_output=True, text=True,
+                          timeout=120)
+    assert done.returncode == 0, done.stderr
 
 
 def test_other_commands_still_reject_unknown_arguments(capsys):

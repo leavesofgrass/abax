@@ -3,6 +3,9 @@
 Pure stdlib. Each public function returns a complete ``<svg>`` string with
 inline styles, viewBox-based sizing, and no external dependencies — the same
 idiom as :mod:`abax.core.science.chartsvg`.
+
+Each chart carries a spoken title and description on its root element. The
+``describe_*`` functions give the same words, and a table, without the drawing.
 """
 
 from __future__ import annotations
@@ -11,7 +14,11 @@ import calendar
 from datetime import date, timedelta
 from xml.sax.saxutils import escape
 
-__all__ = ["gantt_svg", "timeline_svg", "calendar_month_svg"]
+from ..science.chartdesc import SUMMARY_CELLS, Description, Table
+from ..science.chartsvg import _PALETTE, _ink, finish_svg
+
+__all__ = ["gantt_svg", "timeline_svg", "calendar_month_svg",
+           "describe_gantt", "describe_timeline", "describe_calendar_month"]
 
 # Default colours.
 _BAR = "#1565c0"
@@ -41,6 +48,141 @@ def _clamp_text(text: str, max_chars: int = 24) -> str:
 
 
 # -------------------------------------------------------------------
+# Words
+# -------------------------------------------------------------------
+
+def _count(n: int, one: str, many: str = "") -> str:
+    return f"{n} {one if n == 1 else many or one + 's'}"
+
+
+def _fit(*candidates: str) -> str:
+    """The first candidate that fits the Braille line, else the last."""
+    return next((c for c in candidates if len(c) <= SUMMARY_CELLS), candidates[-1])
+
+
+def _sentence(title: str) -> list[str]:
+    title = title.strip()
+    return [title if title[-1] in ".!?" else f"{title}."] if title else []
+
+
+def _name(text) -> str:
+    return " ".join(str(text or "").split()) or "Untitled"
+
+
+def _milestone_date(m) -> date | None:
+    try:
+        return date.fromisoformat(m.date) if isinstance(m.date, str) else m.date
+    except (ValueError, TypeError):
+        return None
+
+
+def describe_gantt(tasks, *, critical: set[str] | None = None, today: date | None = None,
+                   milestones: list | None = None, title: str = "") -> Description:
+    """What :func:`gantt_svg` draws from the same arguments, in words."""
+    crit = critical or set()
+    tasks = list(tasks)
+    dated = [t for t in tasks if t.start is not None and t.due is not None]
+    names = {t.id: _name(t.title) for t in dated if t.id}
+    on_path = [_name(t.title) for t in dated if t.id in crit]
+    lines = _sentence(title)
+    if dated:
+        first, last = min(t.start for t in dated), max(t.due for t in dated)
+        n = _count(len(dated), "task")
+        marked = f", {len(on_path)} critical" if on_path else ""
+        summary = _fit(f"{n}{marked}, ends {last}", f"{n}, ends {last}")
+        lines.append(f"Gantt chart, {n}, {first} to {last}.")
+    else:
+        summary = "No dated tasks, Gantt chart"
+        lines += ["Gantt chart.", "No task has both a start and a due date."]
+    if on_path:
+        lines.append(f"Critical path: {', '.join(on_path)}.")
+
+    rows = []
+    for t in dated:
+        percent = round(max(0.0, min(1.0, t.percent_done)) * 100)
+        facts = [f"{t.start} to {t.due}"]
+        if t.id in crit:
+            facts.append("critical")
+        if percent:
+            facts.append(f"{percent} percent done")
+        after = [names[d] for d in t.depends if d in names]
+        if after:
+            facts.append(f"after {' and '.join(after)}")
+        lines.append(f"{_name(t.title)}: {', '.join(facts)}.")
+        rows.append((_name(t.title), str(t.start), str(t.due), percent,
+                     "yes" if t.id in crit else "no"))
+    for m in milestones or []:
+        when = _milestone_date(m)
+        lines.append(f"Milestone {_name(m.name)}: "
+                     f"{when}." if when else f"Milestone {_name(m.name)}: no usable date.")
+    if today is not None:
+        lines.append(f"Today: {today}.")
+    left_out = len(tasks) - len(dated)
+    if left_out:
+        lines.append(f"{_count(left_out, 'task is', 'tasks are')} not drawn: "
+                     "no start or due date.")
+    return Description(summary, "\n".join(lines),
+                       Table(("Task", "Start", "Due", "Percent done", "Critical"),
+                             tuple(rows)))
+
+
+def _has_dates(it: dict) -> bool:
+    return isinstance(it.get("start"), date) and isinstance(it.get("end"), date)
+
+
+def describe_timeline(items: list[dict], *, title: str = "") -> Description:
+    """What :func:`timeline_svg` draws from the same items, in words."""
+    items = list(items)
+    valid = [it for it in items if _has_dates(it)]
+    lines = _sentence(title)
+    if valid:
+        first, last = min(it["start"] for it in valid), max(it["end"] for it in valid)
+        n = _count(len(valid), "item")
+        summary = _fit(f"{n}, {first} to {last}", f"{n}, timeline")
+        lines.append(f"Timeline, {n}, {first} to {last}.")
+    else:
+        summary = "No dated items, timeline"
+        lines += ["Timeline.", "No item has both a start and an end date."]
+    rows = []
+    for it in valid:
+        lane = " ".join(str(it.get("lane") or "").split())
+        lines.append(f"{_name(it.get('name'))}: {it['start']} to {it['end']}"
+                     + (f", lane {lane}." if lane else "."))
+        rows.append((_name(it.get("name")), str(it["start"]), str(it["end"]), lane or None))
+    if len(items) > len(valid):
+        lines.append(f"{_count(len(items) - len(valid), 'item is', 'items are')} not drawn: "
+                     "no start or end date.")
+    return Description(summary, "\n".join(lines),
+                       Table(("Item", "Start", "End", "Lane"), tuple(rows)))
+
+
+def describe_calendar_month(year: int, month: int, tasks, *, title: str = "") -> Description:
+    """What :func:`calendar_month_svg` draws from the same arguments, in words."""
+    month_name = calendar.month_name[month]
+    tasks = list(tasks)
+    due = sorted((t for t in tasks if t.due is not None
+                  and (t.due.year, t.due.month) == (year, month)), key=lambda t: t.due)
+    n = _count(len(due), "task") if due else "no tasks"
+    lines = [*_sentence(title), f"Calendar for {month_name} {year}, {n} due."]
+    for t in due:
+        what = "Milestone " if t.milestone else ""
+        lines.append(f"{month_name} {t.due.day}: {what}{_name(t.title)} is due.")
+    first, last = date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
+    for t in tasks:
+        if (t.start is not None and t.due is not None and t.start < t.due
+                and t.start <= last and t.due >= first):
+            lines.append(f"{_name(t.title)} runs {t.start} to {t.due}.")
+    return Description(f"{month_name} {year}, {n} due", "\n".join(lines),
+                       Table(("Due", "Task", "Milestone"),
+                             tuple((str(t.due), _name(t.title), "yes" if t.milestone else "no")
+                                   for t in due)))
+
+
+def _finish(parts: list[str], words: Description) -> str:
+    return finish_svg(parts, words.summary, words.long)
+
+
+# -------------------------------------------------------------------
 # Gantt chart
 # -------------------------------------------------------------------
 
@@ -61,7 +203,8 @@ def gantt_svg(
     tasks : list[Task]
         Only tasks with both ``start`` and ``due`` are drawn.
     critical : set[str] | None
-        Task IDs on the critical path — drawn in a red tone.
+        Task IDs on the critical path: each has the word "critical" under its
+        name and a dashed border, as well as a red tone.
     today : date | None
         If set, a vertical dashed line marks today.
     milestones : list[Milestone] | None
@@ -78,18 +221,12 @@ def gantt_svg(
     ``_TODAY`` (today line), ``_MILESTONE_FILL`` (milestone diamond).
     """
     crit = critical or set()
+    tasks = list(tasks)
+    words = describe_gantt(tasks, critical=critical, today=today,
+                           milestones=milestones, title=title)
 
     dated = [t for t in tasks if t.start is not None and t.due is not None]
-
-    ms_dates: list[date] = []
-    if milestones:
-        for m in milestones:
-            try:
-                ms_dates.append(
-                    date.fromisoformat(m.date) if isinstance(m.date, str) else m.date
-                )
-            except (ValueError, TypeError):
-                ms_dates.append(None)  # type: ignore[arg-type]
+    ms_dates = [_milestone_date(m) for m in milestones or []]
 
     all_dates: list[date] = []
     for t in dated:
@@ -114,8 +251,7 @@ def gantt_svg(
                 f'font-family="{_FONT}" font-size="13" '
                 f'font-weight="bold" fill="{_TEXT}">{escape(title)}</text>'
             )
-        parts.append("</svg>")
-        return "\n".join(parts)
+        return _finish(parts, words)
 
     d_min = min(all_dates) - timedelta(days=1)
     d_max = max(all_dates) + timedelta(days=1)
@@ -187,9 +323,16 @@ def gantt_svg(
             f'stroke="{_GRID}" stroke-width="0.5"/>'
         )
 
-        # Task title label (left of bars).
+        # Task title label (left of bars), over the word "critical" if it is.
+        label_y = y + row_height / 2.0 + (-1 if is_crit else 4)
+        if is_crit:
+            parts.append(
+                f'<text x="{x0 - 6:.1f}" y="{label_y + 10:.1f}" '
+                f'text-anchor="end" font-family="{_FONT}" font-size="9" '
+                f'font-weight="bold" fill="{_TEXT}">critical</text>'
+            )
         parts.append(
-            f'<text x="{x0 - 6:.1f}" y="{y + row_height / 2.0 + 4:.1f}" '
+            f'<text x="{x0 - 6:.1f}" y="{label_y:.1f}" '
             f'text-anchor="end" font-family="{_FONT}" font-size="11" '
             f'fill="{_TEXT}">{escape(_clamp_text(t.title))}</text>'
         )
@@ -215,6 +358,15 @@ def gantt_svg(
                 f'<rect x="{bar_x:.1f}" y="{bar_y:.1f}" '
                 f'width="{bar_w * pct:.1f}" height="{bar_h:.1f}" rx="3" '
                 f'fill="{done_fill}"/>'
+            )
+
+        # The critical border goes on last, so the overlay cannot hide it.
+        if is_crit:
+            parts.append(
+                f'<rect x="{bar_x:.1f}" y="{bar_y:.1f}" '
+                f'width="{bar_w:.1f}" height="{bar_h:.1f}" rx="3" '
+                f'fill="none" stroke="black" stroke-width="2" '
+                f'stroke-dasharray="5,3"/>'
             )
 
     # Dependency arrows.
@@ -270,8 +422,7 @@ def gantt_svg(
             f'stroke-dasharray="6,3"/>'
         )
 
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, words)
 
 
 def _gantt_date_axis(
@@ -337,10 +488,9 @@ def timeline_svg(
 
     Colors: ``_BAR`` for item bars, ``_GRID`` for grid lines.
     """
-    valid = [
-        it for it in items
-        if isinstance(it.get("start"), date) and isinstance(it.get("end"), date)
-    ]
+    items = list(items)
+    valid = [it for it in items if _has_dates(it)]
+    words = describe_timeline(items, title=title)
 
     all_dates: list[date] = []
     for it in valid:
@@ -360,8 +510,7 @@ def timeline_svg(
                 f'font-family="{_FONT}" font-size="13" '
                 f'font-weight="bold" fill="{_TEXT}">{escape(title)}</text>'
             )
-        parts.append("</svg>")
-        return "\n".join(parts)
+        return _finish(parts, words)
 
     d_min = min(all_dates) - timedelta(days=1)
     d_max = max(all_dates) + timedelta(days=1)
@@ -404,11 +553,6 @@ def timeline_svg(
 
     _gantt_date_axis(parts, d_min, d_max, x0, pw, y_header + 8)
 
-    palette = (
-        "#1565c0", "#c62828", "#2e7d32", "#f9a825",
-        "#6a1b9a", "#00838f", "#ef6c00", "#4e342e",
-    )
-
     body_y0 = header_h
     lane_idx = {name: i for i, name in enumerate(lane_names)}
 
@@ -436,23 +580,22 @@ def timeline_svg(
         bw = max(bx2 - bx1, 2.0)
         bar_y = row_y + 4
         bar_h = lane_height - 8
-        colour = palette[ci % len(palette)]
+        colour = _PALETTE[ci % len(_PALETTE)]
 
         parts.append(
             f'<rect x="{bx1:.1f}" y="{bar_y:.1f}" '
             f'width="{bw:.1f}" height="{bar_h:.1f}" rx="3" '
-            f'fill="{colour}" fill-opacity="0.8"/>'
+            f'fill="{colour}" stroke="{_BG}" stroke-width="1"/>'
         )
         name = it.get("name", "")
         if name and bw > 20:
             parts.append(
                 f'<text x="{bx1 + 4:.1f}" y="{bar_y + bar_h / 2.0 + 4:.1f}" '
                 f'font-family="{_FONT}" font-size="9" '
-                f'fill="white">{escape(_clamp_text(name, 20))}</text>'
+                f'fill="{_ink(colour)}">{escape(_clamp_text(name, 20))}</text>'
             )
 
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, words)
 
 
 # -------------------------------------------------------------------
@@ -487,6 +630,8 @@ def calendar_month_svg(
     Colors: ``_BAR`` for span background tint, ``_MILESTONE_FILL`` for
     milestone diamonds.
     """
+    tasks = list(tasks)
+    words = describe_calendar_month(year, month, tasks, title=title)
     cal = calendar.Calendar(firstweekday=0)  # Mon = 0
     weeks = cal.monthdayscalendar(year, month)
     n_weeks = len(weeks)
@@ -610,5 +755,4 @@ def calendar_month_svg(
                     f'fill="{_TEXT}">+{len(cell_tasks) - max_show} more</text>'
                 )
 
-    parts.append("</svg>")
-    return "\n".join(parts)
+    return _finish(parts, words)

@@ -10,17 +10,22 @@ envelope (schema v3, additive — older files simply have none).
 Rendering is pure: :func:`render_chart` reads current cell values through
 the normal evaluation path and returns an SVG string. Nothing here caches,
 so "re-render on recalc" is just calling it again.
+
+:func:`describe_chart` says the same chart in words and as a table. It counts
+the blank and unusable cells of the source, which the drawing leaves out.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from .reference import parse_a1, to_a1
+from .science.chartdesc import Axis, ChartDesc, Description, Series
 
 __all__ = ["CHART_KINDS", "ChartError", "ChartObject", "chart_data",
-           "new_chart_id", "render_chart"]
+           "describe_chart", "new_chart_id", "render_chart"]
 
 # Kinds render through the matching *_svg function in core/science/chartsvg.py.
 # sunburst/treemap need hierarchical input and sparkline is a formula function,
@@ -34,6 +39,8 @@ _KIND_OPTIONS = {
     "histogram": ("bins",),
     "waterfall": ("total",),
 }
+
+_AXIS_FIELDS = ("x_label", "x_unit", "y_label", "y_unit")
 
 
 class ChartError(ValueError):
@@ -53,6 +60,11 @@ class ChartObject:
     width: int = 480
     height: int = 320
     options: Dict[str, Any] = field(default_factory=dict)
+    # What each axis measures, and in what unit. All optional.
+    x_label: str = ""
+    x_unit: str = ""
+    y_label: str = ""
+    y_unit: str = ""
 
     def to_dict(self) -> dict:
         d: dict = {
@@ -70,6 +82,9 @@ class ChartObject:
             d["labels"] = self.labels
         if self.options:
             d["options"] = dict(self.options)
+        for key in _AXIS_FIELDS:
+            if getattr(self, key):
+                d[key] = getattr(self, key)
         return d
 
     @classmethod
@@ -85,6 +100,7 @@ class ChartObject:
             width=int(d.get("width", 480)),
             height=int(d.get("height", 320)),
             options=dict(d.get("options", {})),
+            **{key: str(d.get(key) or "") for key in _AXIS_FIELDS},
         )
 
 
@@ -135,17 +151,14 @@ def _load_grid(workbook, host_sheet: str, ref: str) -> List[List[Any]]:
 
 
 def _num(v: Any) -> Optional[float]:
-    """Coerce a cell value to float; ``None`` for text/blank/error values."""
-    if isinstance(v, bool) or v is None:
+    """Coerce a cell value to a finite float; ``None`` for anything else."""
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
         return None
-    if isinstance(v, (int, float)):
-        return float(v)
-    if isinstance(v, str):
-        try:
-            return float(v.replace(",", "")) if v.strip() else None
-        except ValueError:
-            return None
-    return None
+    try:
+        n = float(v.replace(",", "") if isinstance(v, str) else v)
+    except (ValueError, OverflowError):
+        return None
+    return n if math.isfinite(n) else None
 
 
 def _has_header(grid: List[List[Any]]) -> bool:
@@ -157,43 +170,139 @@ def _has_header(grid: List[List[Any]]) -> bool:
     return bool(texts) and all(_num(v) is None for v in texts)
 
 
-def _column_series(grid: List[List[Any]]) -> List[Tuple[str, List[float]]]:
-    """Each column becomes a named series of its numeric values."""
-    if not grid:
-        return []
-    header = _has_header(grid)
-    body = grid[1:] if header else grid
-    ncols = max(len(r) for r in grid)
-    series: List[Tuple[str, List[float]]] = []
-    for c in range(ncols):
-        if header and c < len(grid[0]) and grid[0][c] not in (None, ""):
-            name = str(grid[0][c])
-        else:
-            name = to_a1(0, c).rstrip("1")  # bare column letter
-        vals = [n for row in body
-                if c < len(row) and (n := _num(row[c])) is not None]
-        if vals:
-            series.append((name, vals))
-    return series
+def _is_blank(v: Any) -> bool:
+    return v is None or v == ""
 
 
-def _flat_numeric(grid: List[List[Any]]) -> List[float]:
-    body = grid[1:] if _has_header(grid) else grid
-    return [n for row in body for v in row if (n := _num(v)) is not None]
+class _Source:
+    """A source range split into header, label column and value columns.
+
+    A first column of text beside other columns names the rows; it is never a
+    series of its own. Cells keep their place, blanks included.
+    """
+
+    def __init__(self, grid: List[List[Any]]) -> None:
+        self.header = _has_header(grid)
+        self.rows = grid[1:] if self.header else grid
+        columns = [list(col) for col in zip(*self.rows)]
+        names = [str(grid[0][c]) if self.header and not _is_blank(grid[0][c])
+                 else to_a1(0, c).rstrip("1")       # bare column letter
+                 for c in range(len(columns))]
+        self.row_names: Optional[List[str]] = None
+        self.label_header = ""
+        if (len(columns) > 1 and any(not _is_blank(v) for v in columns[0])
+                and all(_num(v) is None for v in columns[0])):
+            self.row_names = ["" if _is_blank(v) else str(v) for v in columns.pop(0)]
+            name = names.pop(0)
+            self.label_header = name if self.header and not _is_blank(grid[0][0]) else ""
+        self.columns = list(zip(names, columns))
+
+    def used(self) -> List[Tuple[str, List[Any]]]:
+        """The columns with a header or any content; all of them when none has."""
+        used = [(name, col) for i, (name, col) in enumerate(self.columns)
+                if any(not _is_blank(v) for v in col) or self._has_name(i)]
+        return used or self.columns
+
+    def _has_name(self, i: int) -> bool:
+        letter = to_a1(0, i + (self.row_names is not None)).rstrip("1")
+        return self.header and self.columns[i][0] != letter
+
+    def flat(self) -> List[Any]:
+        """Every value cell, row by row."""
+        return [v for row in zip(*(col for _name, col in self.columns)) for v in row]
 
 
 def _labels_or_default(workbook, host_sheet: str, chart: "ChartObject",
-                       n: int) -> List[str]:
-    """The labels range flattened to strings, else ``1..n``."""
+                       n: int, header: bool = False) -> List[str]:
+    """One label for each of ``n`` cells: from the labels range, else ``1..n``.
+
+    A blank label stays blank, so the ones after it keep step with their
+    values. A labels range one cell longer than a source with a ``header``
+    starts with a header too.
+    """
     if chart.labels:
         grid = _load_grid(workbook, host_sheet, chart.labels)
-        labs = [str(v) for row in grid for v in row if v not in (None, "")]
-        if labs:
-            return labs[:n] + [""] * max(0, n - len(labs))
+        labs = ["" if _is_blank(v) else str(v) for row in grid for v in row]
+        if header and len(labs) == n + 1:
+            labs = labs[1:]
+        if any(labs):
+            return labs[:n] + [""] * (n - len(labs))
     return [str(i + 1) for i in range(n)]
 
 
 # --- data shaping ----------------------------------------------------------
+
+def _shape(workbook, host_sheet: str, chart: "ChartObject") -> ChartDesc:
+    """The chart with every source cell still in it, blanks and text included.
+
+    Both the drawing (:func:`chart_data`) and the words
+    (:func:`describe_chart`) come from this one reading of the source.
+    """
+    if chart.kind not in CHART_KINDS:
+        raise ChartError(f"unknown chart kind {chart.kind!r} "
+                         f"(expected one of {', '.join(CHART_KINDS)})")
+    src = _Source(_load_grid(workbook, host_sheet, chart.source))
+    kind = chart.kind
+    x_name = ""
+    if kind == "line":
+        columns, xs = src.used(), None
+        numeric = [i for i, (_n, col) in enumerate(columns)
+                   if any(_num(v) is not None for v in col)]
+        if chart.options.get("first_col_x") and len(numeric) >= 2:
+            x_name, x_cells = columns.pop(numeric[0])
+            x_name = x_name if src.header else ""
+            xs = tuple(_num(v) for v in x_cells)
+        elif src.row_names:
+            x_name, xs = src.label_header, tuple(src.row_names)
+        series = [Series(name, tuple(col), xs) for name, col in columns]
+    elif kind in ("box", "violin", "ecdf"):
+        series = [Series(name, tuple(col)) for name, col in src.used()]
+    elif kind == "scatter":
+        # The first two columns, whatever they hold.
+        pairs = [(row + [None, None])[:2] for row in src.rows]
+        series = [Series("", tuple(y for _x, y in pairs), tuple(_num(x) for x, _y in pairs))]
+    elif kind in ("histogram", "qq"):
+        series = [Series("", tuple(src.flat()))]
+    elif kind == "heatmap":
+        series, x_name = _heatmap_series(workbook, host_sheet, chart, src), src.label_header
+    else:  # bar / waterfall: a text first column, the labels range, or 1..n
+        if src.row_names:
+            x_name, cats = src.label_header, src.row_names
+            values = src.columns[0][1]
+        else:
+            values = src.flat()
+            cats = _labels_or_default(workbook, host_sheet, chart, len(values), src.header)
+        series = [Series("", tuple(values), tuple(cats))]
+    try:
+        bins = max(1, int(chart.options.get("bins", 10)))
+    except (TypeError, ValueError, OverflowError):
+        bins = 10
+    return ChartDesc(kind, chart.title or "", tuple(series),
+                     Axis(chart.x_label or x_name, chart.x_unit),
+                     Axis(chart.y_label, chart.y_unit),
+                     bins, bool(chart.options.get("total", True)))
+
+
+def _heatmap_series(workbook, host_sheet: str, chart: "ChartObject",
+                    src: _Source) -> List[Series]:
+    """One series per column, over the rows that hold a number."""
+    cells = list(zip(*(col for _name, col in src.columns)))
+    keep = [i for i, row in enumerate(cells) if any(_num(v) is not None for v in row)]
+    if not keep:
+        raise ChartError("heatmap source range has no numeric data")
+    n_cols = len(src.columns)
+    labels = (_labels_or_default(workbook, host_sheet, chart, len(cells), src.header)
+              if chart.labels else None)
+    names = labels or src.row_names or []
+    rows = tuple((names[i] if names else "") or f"Row {i + 1}" for i in keep)
+    if src.header:
+        cols = [name for name, _col in src.columns]
+    elif labels and len(keep) == n_cols:
+        cols = list(rows)       # a square matrix, such as a correlation table
+    else:
+        cols = [f"Column {c + 1}" for c in range(n_cols)]
+    return [Series(cols[c], tuple(cells[i][c] for i in keep), rows) for c in range(n_cols)]
+
 
 def chart_data(workbook, host_sheet: str, chart: "ChartObject") -> Dict[str, Any]:
     """Resolve ``chart``'s ranges into render-ready data (backend-neutral).
@@ -207,65 +316,63 @@ def chart_data(workbook, host_sheet: str, chart: "ChartObject") -> Dict[str, Any
     for histogram/qq, ``matrix`` + ``labels`` (heatmap), or ``categories`` +
     ``values`` (+ ``total``) for bar/waterfall.
 
+    Cells without a number are left out, and the cells after them keep their
+    own label or position. A heatmap has NaN there instead.
+
     Raises :class:`ChartError` for an unknown kind, a missing sheet, or a
     dead source range.
     """
-    if chart.kind not in CHART_KINDS:
-        raise ChartError(f"unknown chart kind {chart.kind!r} "
-                         f"(expected one of {', '.join(CHART_KINDS)})")
-    grid = _load_grid(workbook, host_sheet, chart.source)
-    out: Dict[str, Any] = {"kind": chart.kind, "title": chart.title or "",
-                           "width": chart.width, "height": chart.height}
-    for opt in _KIND_OPTIONS.get(chart.kind, ()):
-        if opt in chart.options:
-            out[opt] = chart.options[opt]
+    return _drawable(_shape(workbook, host_sheet, chart), chart)
 
-    if chart.kind == "line":
-        series = _column_series(grid)
-        pts = [(name, list(enumerate(vals, start=1))) for name, vals in series]
-        if chart.options.get("first_col_x") and len(series) >= 2:
-            xs = series[0][1]
-            pts = [(name, list(zip(xs, vals))) for name, vals in series[1:]]
-        out["series"] = pts
-    elif chart.kind in ("box", "violin", "ecdf"):
-        out["series"] = _column_series(grid)
-    elif chart.kind == "scatter":
-        body = grid[1:] if _has_header(grid) else grid
-        out["points"] = [(x, y) for row in body
-                         if len(row) >= 2
-                         and (x := _num(row[0])) is not None
-                         and (y := _num(row[1])) is not None]
-    elif chart.kind in ("histogram", "qq"):
-        out["values"] = _flat_numeric(grid)
-    elif chart.kind == "heatmap":
-        body = grid[1:] if _has_header(grid) else grid
-        matrix = [[n if (n := _num(v)) is not None else 0.0 for v in row]
-                  for row in body if any(_num(v) is not None for v in row)]
-        if not matrix:
-            raise ChartError("heatmap source range has no numeric data")
-        width = max(len(r) for r in matrix)
-        out["matrix"] = [r + [0.0] * (width - len(r)) for r in matrix]
-        labels = None
-        if chart.labels:
-            labs = _labels_or_default(workbook, host_sheet, chart, len(matrix))
-            labels = labs if len(labs) == len(matrix) else None
-        out["labels"] = labels
-    else:  # bar / waterfall: labels range, first text column, or 1..n
-        body = grid[1:] if _has_header(grid) else grid
-        first_col_text = (body and all(
-            _num(row[0]) is None and row and row[0] not in (None, "")
-            for row in body if row))
-        if first_col_text and any(len(row) >= 2 for row in body):
-            cats = [str(row[0]) for row in body if row]
-            vals = [n for row in body
-                    if len(row) >= 2 and (n := _num(row[1])) is not None]
-            cats = cats[:len(vals)]
-        else:
-            vals = _flat_numeric(grid)
-            cats = _labels_or_default(workbook, host_sheet, chart, len(vals))
-        out["categories"] = cats
-        out["values"] = vals
+
+def _drawable(desc: ChartDesc, chart: "ChartObject") -> Dict[str, Any]:
+    out: Dict[str, Any] = {"kind": desc.kind, "title": desc.title,
+                           "width": chart.width, "height": chart.height}
+    for opt in _KIND_OPTIONS.get(desc.kind, ()):
+        if opt in chart.options:
+            out[opt] = getattr(desc, opt)
+
+    points = []         # for each series, its (x, y) pairs that hold a number
+    for s in desc.series:
+        numbered = enumerate(s.values, start=1)
+        placed = numbered if s.xs is None else zip(s.xs, s.values)
+        points.append((s.name, [(x, n) for x, v in placed if (n := _num(v)) is not None]))
+    if desc.kind == "line":
+        # Row names are for the words; the drawing puts those rows at 1, 2, 3.
+        named = desc.series and any(isinstance(x, str) for x in desc.series[0].xs or ())
+        if named:
+            points = [(s.name, [(i, n) for i, v in enumerate(s.values, start=1)
+                                if (n := _num(v)) is not None]) for s in desc.series]
+        placed = [(name, [p for p in pts if p[0] is not None]) for name, pts in points]
+        out["series"] = [(name, pts) for name, pts in placed if pts]
+    elif desc.kind in ("box", "violin", "ecdf"):
+        out["series"] = [(name, [y for _x, y in pts]) for name, pts in points if pts]
+    elif desc.kind == "scatter":
+        out["points"] = [p for p in points[0][1] if p[0] is not None]
+    elif desc.kind in ("histogram", "qq"):
+        out["values"] = [y for _x, y in points[0][1]]
+    elif desc.kind == "heatmap":
+        cells = [[math.nan if (n := _num(v)) is None else n for v in s.values]
+                 for s in desc.series]
+        out["matrix"] = [list(row) for row in zip(*cells)]
+        out["labels"] = list(desc.series[0].xs) if chart.labels else None
+    else:
+        out["categories"] = [x for x, _y in points[0][1]]
+        out["values"] = [y for _x, y in points[0][1]]
     return out
+
+
+# --- words -------------------------------------------------------------------
+
+def describe_chart(workbook, host_sheet: str, chart: "ChartObject") -> Description:
+    """``chart`` in words: a 40-character summary, a long text and a table.
+
+    Reads current cell values, like :func:`render_chart`, and says how many of
+    them are missing. Raises :class:`ChartError` for the same reasons.
+    """
+    from .science.chartsvg import chart_words
+
+    return chart_words(_shape(workbook, host_sheet, chart))
 
 
 # --- rendering -------------------------------------------------------------
@@ -280,10 +387,12 @@ def render_chart(workbook, host_sheet: str, chart: "ChartObject") -> str:
     """
     from .science import chartsvg
 
-    data = chart_data(workbook, host_sheet, chart)
+    desc = _shape(workbook, host_sheet, chart)
+    data = _drawable(desc, chart)
     kind = data["kind"]
     kw: Dict[str, Any] = {"title": data["title"],
-                          "width": data["width"], "height": data["height"]}
+                          "width": data["width"], "height": data["height"],
+                          "description": desc}
     if kind == "line":
         return chartsvg.line_svg(data["series"], **kw)
     if kind in ("box", "violin", "ecdf"):
@@ -292,12 +401,12 @@ def render_chart(workbook, host_sheet: str, chart: "ChartObject") -> str:
         return chartsvg.scatter_svg(data["points"], **kw)
     if kind == "histogram":
         return chartsvg.histogram_svg(data["values"],
-                                      bins=data.get("bins", 10), **kw)
+                                      bins=desc.bins, **kw)
     if kind == "qq":
         return chartsvg.qq_svg(data["values"], **kw)
     if kind == "heatmap":
         return chartsvg.heatmap_svg(data["matrix"], data["labels"], **kw)
     if kind == "waterfall":
         return chartsvg.waterfall_svg(data["categories"], data["values"],
-                                      total=data.get("total", True), **kw)
+                                      total=desc.total, **kw)
     return chartsvg.bar_svg(data["categories"], data["values"], **kw)
