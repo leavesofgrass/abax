@@ -566,7 +566,12 @@ def _table(chart: ChartDesc, pts: list) -> Table:
         return _quartile_table(pts)
     if family == "steps" and len(chart.series) == 1:
         return _step_table(chart, chart.series[0])
-    return _data_table(chart, pts, "Row" if family == "grid" else "")
+    if family == "grid":
+        # A grid's rows run down the side: their name is the Y axis label.
+        rows = ChartDesc(chart.kind, chart.title, chart.series,
+                         Axis(chart.y_axis.label), chart.y_axis, chart.bins, chart.total)
+        return _data_table(rows, pts, "Row")
+    return _data_table(chart, pts, "")
 
 
 def _x_cells(s: Series) -> list:

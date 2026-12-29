@@ -162,12 +162,20 @@ def _num(v: Any) -> Optional[float]:
 
 
 def _has_header(grid: List[List[Any]]) -> bool:
-    """First row is a header when it has text and no numbers."""
+    """First row is a header when it has text and no numbers.
+
+    A blank above a column of numbers is a value that is missing, not a
+    heading left out, so a row with one is data: ``Ann, (blank)`` over
+    ``Bob, 2`` is three people, one of them without a value.
+    """
     if len(grid) < 2:
         return False
     first = grid[0]
     texts = [v for v in first if v not in (None, "")]
-    return bool(texts) and all(_num(v) is None for v in texts)
+    if not texts or any(_num(v) is not None for v in texts):
+        return False
+    return not any(_is_blank(v) and any(_num(row[c]) is not None for row in grid[1:])
+                   for c, v in enumerate(first))
 
 
 def _is_blank(v: Any) -> bool:
@@ -207,6 +215,10 @@ class _Source:
         letter = to_a1(0, i + (self.row_names is not None)).rstrip("1")
         return self.header and self.columns[i][0] != letter
 
+    def heading(self, i: int) -> str:
+        """The header text over value column ``i``; empty when it has none."""
+        return self.columns[i][0] if self._has_name(i) else ""
+
     def flat(self) -> List[Any]:
         """Every value cell, row by row."""
         return [v for row in zip(*(col for _name, col in self.columns)) for v in row]
@@ -243,7 +255,7 @@ def _shape(workbook, host_sheet: str, chart: "ChartObject") -> ChartDesc:
                          f"(expected one of {', '.join(CHART_KINDS)})")
     src = _Source(_load_grid(workbook, host_sheet, chart.source))
     kind = chart.kind
-    x_name = ""
+    x_name = y_name = ""
     if kind == "line":
         columns, xs = src.used(), None
         numeric = [i for i, (_n, col) in enumerate(columns)
@@ -260,40 +272,57 @@ def _shape(workbook, host_sheet: str, chart: "ChartObject") -> ChartDesc:
     elif kind == "scatter":
         # The first two columns, whatever they hold.
         pairs = [(row + [None, None])[:2] for row in src.rows]
-        series = [Series("", tuple(y for _x, y in pairs), tuple(_num(x) for x, _y in pairs))]
+        xs = tuple(_num(x) for x, _y in pairs)
+        ys = tuple(y for _x, y in pairs)
+        if all(x is None for x in xs):
+            # Nothing can be placed, so nothing is drawn. Without this the
+            # words would fall back to 1, 2, 3 along x and describe a trend
+            # in points that are not there.
+            ys = (None,) * len(ys)
+        series = [Series("", ys, xs)]
     elif kind in ("histogram", "qq"):
         series = [Series("", tuple(src.flat()))]
     elif kind == "heatmap":
-        series, x_name = _heatmap_series(workbook, host_sheet, chart, src), src.label_header
+        # The first column names the rows, which run down the side.
+        series, y_name = _heatmap_series(workbook, host_sheet, chart, src), src.label_header
     else:  # bar / waterfall: a text first column, the labels range, or 1..n
         if src.row_names:
             x_name, cats = src.label_header, src.row_names
-            values = src.columns[0][1]
+            name, values = src.heading(0), src.columns[0][1]
         else:
+            name = src.heading(0) if len(src.columns) == 1 else ""
             values = src.flat()
             cats = _labels_or_default(workbook, host_sheet, chart, len(values), src.header)
-        series = [Series("", tuple(values), tuple(cats))]
+        series = [Series(name, tuple(values), tuple(cats))]
     try:
         bins = max(1, int(chart.options.get("bins", 10)))
     except (TypeError, ValueError, OverflowError):
         bins = 10
     return ChartDesc(kind, chart.title or "", tuple(series),
                      Axis(chart.x_label or x_name, chart.x_unit),
-                     Axis(chart.y_label, chart.y_unit),
+                     Axis(chart.y_label or y_name, chart.y_unit),
                      bins, bool(chart.options.get("total", True)))
 
 
 def _heatmap_series(workbook, host_sheet: str, chart: "ChartObject",
                     src: _Source) -> List[Series]:
-    """One series per column, over the rows that hold a number."""
+    """One series per column, over the rows that belong to the grid.
+
+    A row belongs when it holds a number, has a name, or lies between two
+    rows that hold numbers: its blanks are then values that are missing, and
+    are counted. Unnamed blank rows before the first or after the last number
+    are the edge of a generous selection, and are left out.
+    """
     cells = list(zip(*(col for _name, col in src.columns)))
-    keep = [i for i, row in enumerate(cells) if any(_num(v) is not None for v in row)]
-    if not keep:
+    numbered = [i for i, row in enumerate(cells) if any(_num(v) is not None for v in row)]
+    if not numbered:
         raise ChartError("heatmap source range has no numeric data")
     n_cols = len(src.columns)
     labels = (_labels_or_default(workbook, host_sheet, chart, len(cells), src.header)
               if chart.labels else None)
     names = labels or src.row_names or []
+    keep = [i for i in range(len(cells))
+            if numbered[0] <= i <= numbered[-1] or (names and names[i])]
     rows = tuple((names[i] if names else "") or f"Row {i + 1}" for i in keep)
     if src.header:
         cols = [name for name, _col in src.columns]
@@ -372,7 +401,17 @@ def describe_chart(workbook, host_sheet: str, chart: "ChartObject") -> Descripti
     """
     from .science.chartsvg import chart_words
 
-    return chart_words(_shape(workbook, host_sheet, chart))
+    words = chart_words(_shape(workbook, host_sheet, chart))
+    if chart.kind in ("bar", "waterfall"):
+        # These draw one value column. Say so when the source holds more.
+        src = _Source(_load_grid(workbook, host_sheet, chart.source))
+        extra = len(src.used()) - 1
+        if src.row_names and extra > 0:
+            drawn = src.heading(0) or "the first value column"
+            note = (f"Only {drawn} is drawn. {extra} more value "
+                    f"column{'s are' if extra > 1 else ' is'} left out.")
+            words = Description(words.summary, f"{words.long}\n{note}", words.table)
+    return words
 
 
 # --- rendering -------------------------------------------------------------

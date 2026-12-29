@@ -195,3 +195,80 @@ def test_a_chart_that_cannot_be_read_raises():
     for chart in (_chart("pie", "A1"), _chart("bar", ""), _chart("bar", "Gone!A1:A2")):
         with pytest.raises(ChartError):
             _words(wb, chart)
+
+
+# --- the words never claim more than the drawing shows ----------------------
+
+def test_a_scatter_with_no_numbers_along_x_claims_no_points():
+    wb = _book([["a", 1], ["b", 2], ["c", 3]])
+    chart = _chart("scatter", "A1:B3")
+    assert _data(wb, chart)["points"] == []
+    d = _words(wb, chart)
+    text = (d.summary + " " + d.long).lower()
+    assert "rising" not in text and "3 points" not in text and "trend" not in text
+    assert "3 values are missing." in d.long
+
+
+def test_a_scatter_with_one_bad_x_still_says_which_point_is_lost():
+    wb = _book([[1, 1], ["b", 2], [3, 3]])
+    d = _words(wb, _chart("scatter", "A1:B3"))
+    assert "2 points" in d.summary
+    assert "1 point has no x value." in d.long
+
+
+def test_a_bar_chart_names_its_values_from_the_header():
+    wb = _book([["Name", "Sales"], ["Ann", 1], ["Bob", 2]])
+    d = _words(wb, _chart("bar", "A1:B3"))
+    assert d.table.headers == ("Name", "Sales")
+    assert "Sales: average 1.5." in d.long and "Series 1" not in d.long
+    one = _words(_book([["Sales"], [1], [2]]), _chart("bar", "A1:A3"))
+    assert one.table.headers[1] == "Sales"
+
+
+def test_a_bar_chart_says_which_value_columns_it_leaves_out():
+    wb = _book([["Name", "Sales", "Cost"], ["Ann", 1, 5], ["Bob", 2, 6]])
+    d = _words(wb, _chart("bar", "A1:C3"))
+    assert "Only Sales is drawn. 1 more value column is left out." in d.long
+    two = _words(_book([["Name", "Sales"], ["Ann", 1]]), _chart("bar", "A1:B2"))
+    assert "left out" not in two.long
+
+
+def test_a_blank_over_a_column_of_numbers_is_a_missing_value_not_a_heading():
+    wb = _book([["Ann", ""], ["Bob", 2], ["Cy", 3]])
+    chart = _chart("bar", "A1:B3")
+    d = _words(wb, chart)
+    assert "X axis: Ann" not in d.long
+    assert "1 value is missing." in d.long
+    assert d.table.rows[0] == ("Ann", None)
+    assert _data(wb, chart)["categories"] == ["Bob", "Cy"]
+    # A heading over text, with nothing over the numbers to mistake, is one.
+    headed = _words(_book([["Name", "Sales"], ["Ann", 1]]), _chart("bar", "A1:B2"))
+    assert headed.table.headers[0] == "Name"
+
+
+HEAT = [["Region", "Q1", "Q2", "Q3"], ["North", 1, 2, 3], ["South", "", "", ""],
+        ["West", 4, "", 6]]
+
+
+def test_a_heatmap_names_its_rows_along_y_not_x():
+    d = _words(_book(HEAT), _chart("heatmap", "A1:D4"))
+    assert "X axis: Region" not in d.long
+    assert "Y axis: Region." in d.long
+
+
+def test_a_heatmap_keeps_a_named_row_of_blanks_and_counts_every_blank():
+    wb = _book(HEAT)
+    chart = _chart("heatmap", "A1:D4")
+    d = _words(wb, chart)
+    assert d.summary.startswith("3 by 3 heatmap")
+    assert "4 values are missing." in d.long
+    assert [row[0] for row in d.table.rows] == ["North", "South", "West"]
+    assert len(_data(wb, chart)["matrix"]) == 3
+    assert render_chart(wb, wb.sheet.name, chart).startswith("<svg")
+
+
+def test_a_heatmap_keeps_a_blank_row_between_rows_of_numbers():
+    wb = _book([[1, 2], ["", ""], [3, 4], ["", ""]])
+    d = _words(wb, _chart("heatmap", "A1:B4"))
+    assert d.summary.startswith("3 by 2 heatmap")      # the trailing row is dropped
+    assert "2 values are missing." in d.long
