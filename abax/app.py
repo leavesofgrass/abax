@@ -153,6 +153,29 @@ def _normalize_argv(argv: list[str]) -> list[str]:
     return argv
 
 
+def _open_output_to_any_character() -> None:
+    """Let stdout and stderr carry any character a cell or a label can hold.
+
+    A terminal already does. Output sent to a file or a pipe gets the
+    platform's own encoding instead: a Windows code page, or ASCII in the C
+    locale, and a single character outside it would end the command in a
+    traceback. Such output is written as UTF-8, which is what Python itself
+    does from 3.15 on. A terminal that is not UTF-8 keeps its encoding and
+    shows a question mark for what it cannot show.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        encoding = (getattr(stream, "encoding", None) or "").lower()
+        if encoding.replace("-", "").replace("_", "") == "utf8":
+            continue
+        try:
+            if stream.isatty():
+                stream.reconfigure(errors="replace")
+            else:
+                stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError, OSError):
+            pass        # a stream that is not ours to change, such as a test's
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     # Frozen-app escape hatch (PyInstaller): in a bundled build sys.executable
@@ -164,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
 
         _worker_main()
         return 0
+    _open_output_to_any_character()
     argv = _normalize_argv(argv)
     parser = _build_parser()
     args, extra = parser.parse_known_args(argv)
