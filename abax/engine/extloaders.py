@@ -4,8 +4,8 @@
 resolved :class:`~pathlib.Path` to an injected *loader* (``Loader =
 Callable[[Path], Any]``) that must return an object exposing
 ``get_sheet(name)`` and ``.sheet``, whose sheets answer ``get_value(row, col)``.
-Out of the box the hub only reaches ``.abax``/``.json`` via the engine
-``Document``; this module widens the reachable formats with a suffix dispatch:
+Core has no loader of its own; importing this module registers
+:func:`load_external` there. It dispatches on the suffix:
 
 ``.abax`` / ``.json``
     The existing :meth:`abax.engine.document.Document.open` path (native
@@ -25,11 +25,8 @@ Out of the box the hub only reaches ``.abax``/``.json`` via the engine
 Everything here is strictly read-only: source files are opened for reading
 only and are never written, locked for write, or mutated.
 
-Integration
------------
-Point :data:`abax.core.externref.ALLOWED_SUFFIXES` at
-:data:`SUPPORTED_SUFFIXES` and swap ``_default_loader`` for
-:func:`load_external` (keeping the lazy import so core stays pure stdlib).
+:mod:`abax.engine.excel_io` imports this module, so anything that opens a
+document has the loader.
 """
 
 from __future__ import annotations
@@ -37,13 +34,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..core import externref
 from ..core.cells import Cell
 from ..core.io import csv_io
 from ..core.sheet import Sheet
 from ..core.workbook import Workbook
 
-#: Every file suffix :func:`load_external` can dispatch. The externref hub's
-#: ``ALLOWED_SUFFIXES`` gate should point here so the two lists never drift.
+#: Every file suffix :func:`load_external` can dispatch, and so every one the
+#: externref hub lets through once this module has registered itself.
 SUPPORTED_SUFFIXES: tuple[str, ...] = (".abax", ".json", ".xlsx", ".csv", ".tsv")
 
 _OPENPYXL_MSG = (
@@ -201,3 +199,6 @@ def _load_xlsx(path: Path) -> Workbook:
         wb_formulas.close()
         wb_values.close()
     return Workbook.from_sheets(sheets)
+
+
+externref.register_loader(load_external, SUPPORTED_SUFFIXES)
