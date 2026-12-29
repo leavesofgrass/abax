@@ -197,12 +197,11 @@ def polar_svg(samples, title: str = "", size: int = 360, margin: int = 18,
     if title:
         parts.append(f'<text x="{cx:.1f}" y="14" text-anchor="middle" '
                      f'font-family="sans-serif" font-size="12">{_svg_escape(title)}</text>')
-    parts.append("</svg>")
-    from .svgaccess import make_accessible
+    from .chartsvg import finish_svg
 
-    return make_accessible("\n".join(parts), title or "Antenna radiation pattern",
-                           description if description is not None
-                           else describe_polar(samples, decibels, floor_db))
+    return finish_svg(parts, title or "Antenna radiation pattern",
+                      description if description is not None
+                      else describe_polar(samples, decibels, floor_db))
 
 
 # Convenience pattern factories (return a one-arg field_fn) -----------------

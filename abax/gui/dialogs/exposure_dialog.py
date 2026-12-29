@@ -1,6 +1,6 @@
 """RF exposure estimate — MPE compliance distances and the FCC exemption check.
 
-Enter the station (frequency, power, feed-line loss, antenna gain, duty cycle,
+Enter the station (frequency, power, feed-line loss, antenna gain, mode or duty cycle,
 transmit time in the averaging period, ground reflection) and the distance to
 the nearest person. The dialog reports average power, EIRP/ERP, the § 1.1310
 limits for both tiers, the distance at which each limit is met, how the
@@ -26,6 +26,7 @@ from .._qtcompat import (
     QLabel,
     QVBoxLayout,
 )
+from ..announce import ERROR, RESULT, announcer_for
 from ...core.science import rf_exposure as X
 
 _FT = 0.3048
@@ -34,14 +35,19 @@ DISCLAIMER = (
     "Estimate only, using the far-field power-density formula. It is not a "
     "substitute for your station's RF exposure evaluation under 47 CFR § 97.13(c) "
     "and § 1.1307(b), and it is not a reliable measure closer to the antenna than "
-    "λ/2π. Duty cycle is yours to enter: abax does not preset per-mode values."
+    "λ/2π. Choosing a mode fills in its duty cycle from OET Bulletin 65 "
+    "Supplement B; for a mode that table does not list, enter your own."
 )
 
 REFLECTION_CHOICES = (
-    ("None — free space (×1)", 1.0),
-    ("Full in-phase reflection, worst case (×4)", X.FULL_REFLECTION),
-    ("Custom power-density factor", None),
+    ("None, free space: 1", 1.0),
+    (f"Realistic ground, OET Bulletin 65: {X.OET65_REFLECTION:g}", X.OET65_REFLECTION),
+    (f"Full in-phase, worst case: {X.FULL_REFLECTION:g}", X.FULL_REFLECTION),
+    ("Custom factor", None),
 )
+#: Where the list starts: the factor the core and the worksheet functions use.
+DEFAULT_REFLECTION = next(i for i, (_, factor) in enumerate(REFLECTION_CHOICES)
+                          if factor == X.OET65_REFLECTION)
 
 TIER_LABELS = {
     "controlled": "Controlled (you and trained household members)",
@@ -70,7 +76,7 @@ def compute_exposure(raw: dict) -> dict:
     rows = [
         ("Average power at antenna", f"{ev['avg_power_w']:.4g} W"),
         ("EIRP / ERP", f"{ev['eirp_w']:.4g} W / {ev['erp_w']:.4g} W"),
-        ("Ground-reflection factor", f"×{ev['reflection']:g}"),
+        ("Ground-reflection factor", f"{ev['reflection']:g}"),
     ]
     verdicts = []
     for t in X.TIERS:
@@ -95,6 +101,11 @@ def compute_exposure(raw: dict) -> dict:
                        + ("at or below it (exempt from routine evaluation)" if ev["exempt"]
                           else "above it (evaluation required)"))
     rows.append(("§ 1.1307 exemption", exempt_text))
+    if ev["sar_threshold_w"] is not None:
+        rows.append(("SAR-based exemption",
+                     f"threshold {ev['sar_threshold_w']:.4g} W; your station is "
+                     + ("at or below it (exempt from routine evaluation)" if ev["sar_exempt"]
+                        else "above it (not exempt this way)")))
 
     far = max(ev["compliance_m"].values())
     lo = max(0.1, min(d, far) / 10.0)
@@ -110,12 +121,26 @@ def compute_exposure(raw: dict) -> dict:
         table.append((r, r / _FT, s, 100 * s / ev["limits"]["uncontrolled"]["power_density"],
                       100 * s / ev["limits"]["controlled"]["power_density"]))
     desc = (f"Log-log line chart of estimated power density in mW/cm² against distance "
-            f"in metres from {lo:.2g} to {hi:.3g} m, at {f:g} MHz with EIRP "
+            f"in meters from {lo:.2g} to {hi:.3g} m, at {f:g} MHz with EIRP "
             f"{ev['eirp_w']:.3g} W. Density falls with the square of distance. "
             + "; ".join(verdicts) + f". Your distance, {d:g} m, is marked. "
             "Estimate only; not a substitute for a station evaluation.")
     return {"eval": ev, "rows": rows, "curve": curve, "table": table,
             "description": desc, "range": (lo, hi)}
+
+
+def verdict(ev: dict) -> str:
+    """The evaluation in a sentence or two, the verdict first."""
+    over = [t for t in X.TIERS if ev["percent"][t] > 100.0]
+    if not over:
+        head = "Below both limits"
+    elif len(over) == len(X.TIERS):
+        head = "Above both limits"
+    else:
+        head = f"Above the {over[0]} limit"
+    met = ev["compliance_m"]
+    return (f"{head} at {ev['distance_m']:g} m. Met beyond {met['uncontrolled']:.2f} m "
+            f"uncontrolled, {met['controlled']:.2f} m controlled.")
 
 
 class ExposureDialog(QDialog):
@@ -141,32 +166,58 @@ class ExposureDialog(QDialog):
         self.loss = p.field("Feed-line &loss (dB):", "1", "Feed-line loss in decibels")
         self.gain = p.field("Antenna &gain (dBi):", "2.15",
                             "Antenna gain in decibels relative to isotropic")
-        self.duty = p.field("Mode &duty cycle (%):", "100",
+        self.mode = QComboBox(self.panel)
+        self.mode.addItem("Enter my own duty cycle", None)
+        for key, label, factor in X.DUTY_MODES:
+            self.mode.addItem(f"{label}: {100 * factor:g} percent", key)
+        self.mode.setAccessibleName("Mode, fills in the duty cycle")
+        p.form.addRow("&Mode:", self.mode)
+        self.duty = p.field("D&uty cycle (%):", "100",
                             "Mode duty cycle in percent; 100 is the worst case")
         self.tx = p.field("&Transmit time in averaging period (%):", "100",
                           "Percent of the averaging period spent transmitting; 100 is "
                           "the worst case")
         self.refl = QComboBox(self.panel)
         self.refl.addItems([label for label, _ in REFLECTION_CHOICES])
+        self.refl.setCurrentIndex(DEFAULT_REFLECTION)
         self.refl.setAccessibleName("Ground reflection")
         p.form.addRow("Ground &reflection:", self.refl)
-        self.custom = p.field("Custom &factor:", "1", "Custom power-density reflection factor")
+        self.custom = p.field("Custom f&actor:", "1", "Custom power-density reflection factor")
         self.custom.setEnabled(False)
-        self.dist = p.field("Distance to nearest &person (m):", "10",
-                            "Distance in metres from the antenna to the nearest person")
+        self.dist = p.field("Distance to &nearest person (m):", "10",
+                            "Distance in meters from the antenna to the nearest person")
         self.refl.currentIndexChanged.connect(self._reflection_changed)
-        p.compute_btn.clicked.connect(self.compute)
+        self.mode.currentIndexChanged.connect(self._mode_changed)
+        self.duty.textEdited.connect(self._duty_typed)
+        p.compute_btn.clicked.connect(self._compute_pressed)
         self.compute()
 
     def _reflection_changed(self) -> None:
         self.custom.setEnabled(REFLECTION_CHOICES[self.refl.currentIndex()][1] is None)
         self.compute()
 
+    def _mode_changed(self) -> None:
+        key = self.mode.currentData()
+        if key is not None:
+            self.duty.setText(f"{100 * X.duty_factor(key):g}")
+            self.compute()
+
+    def _duty_typed(self) -> None:
+        """A duty cycle typed by hand no longer belongs to the chosen mode."""
+        self.mode.setCurrentIndex(0)
+
+    def _compute_pressed(self) -> None:
+        ev = self.compute()
+        text = self.panel.results.toPlainText() if ev is None else verdict(ev)
+        announcer_for(self._win).say(text, ERROR if ev is None else RESULT,
+                                     source=self, show=lambda _text: None)
+
     def reflection(self) -> float:
         preset = REFLECTION_CHOICES[self.refl.currentIndex()][1]
         return preset if preset is not None else float(self.custom.text())
 
-    def compute(self) -> None:
+    def compute(self) -> dict | None:
+        """Work out and show the station; its evaluation, or None on an error."""
         p = self.panel
         try:
             res = compute_exposure({
@@ -176,7 +227,7 @@ class ExposureDialog(QDialog):
                 "reflection": self.reflection(), "distance_m": self.dist.text()})
         except (ValueError, ZeroDivisionError, OverflowError) as exc:
             p.show_error(f"Could not compute: {exc}")
-            return
+            return None
         ev = res["eval"]
         lims = ev["limits"]
         p.plot.set_axes("Distance (m)", "mW/cm²", log_x=True, log_y=True,
@@ -191,3 +242,4 @@ class ExposureDialog(QDialog):
                      f"{ev['compliance_m'][t]:.2f} m") for t in X.TIERS
                     if math.isfinite(ev["compliance_m"][t]) and ev["compliance_m"][t] > 0])
         p.show_result(res["rows"], res["description"], res["table"])
+        return ev

@@ -2,12 +2,13 @@
 
 A model picker over every calculator abax offers — the HP Voyager RPN line
 (16C/15C/12C, image or vector faceplate), a plain Algebraic calculator, and the
-TI-82/83/84 graphing calculators — plus ←/→ Cell interop with the active cell.
+TI-82/83/84 graphing calculators, with values moved to and from the active cell.
 Hosted in a QDockWidget so it can sit beside the grid (default: right side).
 """
 
 from __future__ import annotations
 
+from . import speech
 from .._qtcompat import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 # (display, kind, key) — kind in {"hp","alg","ti"}
@@ -54,16 +55,18 @@ class CalculatorPanel(QWidget):
         self._model_box.setCurrentIndex(default_ix)
         self._model_box.currentIndexChanged.connect(self._on_model)
         self._style_box = QComboBox(self)
+        self._style_box.setAccessibleName("Calculator picture")
         self._style_box.addItem("Image", "image")
         self._style_box.addItem("Vector", "vector")
         self._style_box.setCurrentIndex(1 if self._style == "vector" else 0)
         self._style_box.currentIndexChanged.connect(self._on_style)
-        self._prog_btn = QPushButton("Program ▸", self)
+        self._prog_btn = QPushButton("Program", self)
         self._prog_btn.setCheckable(True)
         self._prog_btn.setToolTip(
-            "Show/hide HP program memory — record, run, and single-step "
+            "Show or hide HP program memory: record, run, and single-step "
             "keystroke programs (LBL/GTO/GSB/RTN)")
         self._prog_btn.toggled.connect(self.toggle_program_panel)
+        self._model_box.setAccessibleName("Calculator model")
         row.addWidget(QLabel("Model:", self))
         row.addWidget(self._model_box, 1)
         row.addWidget(self._style_box)
@@ -75,20 +78,30 @@ class CalculatorPanel(QWidget):
         self._prog_panel = None
         self._rebuild()
         interop = QHBoxLayout()
-        get_btn = QPushButton("⭱ Get from cell", self)
+        get_btn = QPushButton("Get from cell", self)
         get_btn.setToolTip("Load the active cell's value into the calculator (Ctrl+Shift+G)")
         get_btn.clicked.connect(self._window.cell_to_calc)
-        send_btn = QPushButton("Send to cell ⭳", self)
+        send_btn = QPushButton("Send to cell", self)
         send_btn.setToolTip("Write the calculator's value into the selected cell(s) (Ctrl+Shift+H)")
         send_btn.clicked.connect(self._window.calc_to_cells)
         interop.addWidget(get_btn)
         interop.addWidget(send_btn)
+        read_btn = QPushButton("Read display", self)
+        read_btn.setAccessibleName("Read display")
+        read_btn.setToolTip("Speak the calculator's display (Space on the calculator)")
+        read_btn.clicked.connect(self.read_display)
+        interop.addWidget(read_btn)
         interop.addStretch(1)
-        hide = QPushButton("Hide ▾", self)
+        hide = QPushButton("Hide", self)
         hide.setToolTip("Hide the calculator (Ctrl+K to bring it back)")
         hide.clicked.connect(self._hide_window)
         interop.addWidget(hide)
         self._vbox.addLayout(interop)
+
+    def read_display(self) -> None:
+        """Speak what the calculator shows, at any announcement level."""
+        if self._widget is not None:
+            speech.read_display(self._widget)
 
     def _hide_window(self) -> None:
         top = self.window()
@@ -183,7 +196,9 @@ class CalculatorPanel(QWidget):
         self._prog_btn.setVisible(self._kind == "hp")
         self._widget = self._make_widget()
         self._body.insertWidget(0, self._widget, 1)
-        self._widget.setFocus()
+        # Arrowing through the models must not lose the list after one step.
+        if not (self._model_box.hasFocus() or self._style_box.hasFocus()):
+            self._widget.setFocus()
         if self._prog_panel is not None:
             if self._kind == "hp":
                 # Re-point the recorder/runner at the new faceplate (this also
@@ -233,8 +248,8 @@ class CalculatorPanel(QWidget):
             # mystery — abax bundles no artwork; the user has to point at some.
             status = getattr(self._window, "_set_status", None)
             if status is not None:
-                status("no faceplate images found — using the vector faceplate "
-                       "(Tools → Calculator faceplates → set the image folder)")
+                status("No faceplate pictures, so it is drawn. Set the folder in "
+                       "Tools, Calculator faceplates.")
         return VoyagerFaceplate(keypad, legends, self, model_name=name.replace("HP-", ""))
 
     # -- value bridge (driven by the window's calc<->cell actions) ---------

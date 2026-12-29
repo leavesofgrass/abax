@@ -3,7 +3,7 @@
 Unlike the analytic :mod:`antenna_dialog` (closed-form patterns), this dialog
 drives :mod:`abax.core.science.wire_mom`, a thin-wire MoM solver, to model an
 actual **dipole** or **Yagi-Uda** array from its physical dimensions (in
-wavelengths). It reports the modelled **gain (dBi)**, **front-to-back ratio
+wavelengths). It reports the modeled **gain (dBi)**, **front-to-back ratio
 (dB)**, and **feed-point impedance Zin = R + jX**, and draws the azimuth
 radiation pattern with the same QPainter polar widget the analytic dialog uses.
 
@@ -27,14 +27,15 @@ from .._qtcompat import (
     QPushButton,
     QVBoxLayout,
 )
+from ..announce import ERROR, RESULT, announcer_for
 
 _SEGMENTS = 12
 
 
 def _element(length: float, x: float, segments: int = _SEGMENTS):
-    """A z-directed wire of the given length centred at ``(x, 0, 0)``.
+    """A z-directed wire of the given length centered at ``(x, 0, 0)``.
 
-    Returns an even number of segments so an interior node sits at the centre
+    Returns an even number of segments so an interior node sits at the center
     (the feed point of the driven element)."""
     n = max(2, segments + (segments & 1))
     half = length / 2.0
@@ -53,7 +54,7 @@ def build_geometry(kind: str, params: dict, segments: int = _SEGMENTS):
     ``reflector``/``director`` lengths and ``refl_spacing``/``dir_spacing``
     (wavelengths); the reflector sits behind the driven element (−x) and the
     director in front (+x). The driven element is always wire 0, fed at its
-    centre node."""
+    center node."""
     driven = float(params["driven"])
     wires = [_element(driven, 0.0, segments)]
     if kind == "yagi":
@@ -92,12 +93,43 @@ def directivity_dbi(wires, result, n_theta: int = 24, n_phi: int = 48) -> float:
     return 10.0 * math.log10(4.0 * math.pi * u_max / integ)
 
 
+def cut_peak_dbi(wires, result, samples, plane: str, ground=None,
+                 n_theta: int = 24, n_phi: int = 48) -> float:
+    """The gain (dBi, lossless) at the strongest sample of a radiation cut.
+
+    ``samples`` is what :func:`wire_mom.pattern_cut` returned for the same
+    ``plane`` and ``ground``. Over a ground all the power goes into the upper
+    half of the sphere, so only that half is integrated."""
+    from ...core.science import wire_mom
+
+    def intensity(theta: float, phi: float) -> float:
+        if ground is None:
+            return wire_mom.far_field_intensity(wires, result, theta, phi)
+        return wire_mom.far_field_intensity_ground(wires, result, theta, phi, ground)
+
+    angle = max(samples, key=lambda s: round(s[1], 9))[0]
+    peak = (intensity(math.pi / 2.0, angle) if plane == "azimuth"
+            else intensity(angle, 0.0))
+    top = math.pi if ground is None else math.pi / 2.0
+    steps = n_theta if ground is None else n_theta // 2
+    total = 0.0
+    for i in range(steps + 1):
+        theta = top * i / steps
+        weight = math.sin(theta) * (0.5 if i in (0, steps) else 1.0)
+        total += weight * sum(intensity(theta, 2.0 * math.pi * j / n_phi)
+                              for j in range(n_phi))
+    integ = total * (top / steps) * (2.0 * math.pi / n_phi)
+    if integ <= 0.0 or peak <= 0.0:
+        return -math.inf
+    return 10.0 * math.log10(4.0 * math.pi * peak / integ)
+
+
 def azimuth_pattern(wires, result, count: int = 361):
-    """Normalised azimuth-plane pattern as ``[(theta_plot, mag 0..1)]``.
+    """Normalized azimuth-plane pattern as ``[(theta_plot, mag 0..1)]``.
 
     Sweeps φ in the elevation plane θ = 90° (the array's plane). The PolarPlot
     widget measures its angle from the vertical, so φ maps straight onto that
-    angle; magnitudes are field (√intensity) normalised to the peak."""
+    angle; magnitudes are field (√intensity) normalized to the peak."""
     from ...core.science import wire_mom
 
     theta = math.pi / 2.0
@@ -124,7 +156,7 @@ FREE_SPACE = "(free space)"
 OVER_GROUND = "(over ground)"
 
 #: The Ground combobox choices, in order. "Free space" leaves the classic
-#: behaviour untouched; the others fold in the image-plane reflection.
+#: behavior untouched; the others fold in the image-plane reflection.
 GROUND_CHOICES = ("Free space", "Perfect ground", "Perfect ground + height")
 
 
@@ -158,7 +190,7 @@ def ground_from_choice(choice: str, height: float = 0.0):
 def pattern_cut_ground(kind: str, params: dict, choice: str, height: float = 0.0,
                        plane: str = "elevation", count: int = 361,
                        decibels: bool = True, segments: int = _SEGMENTS):
-    """A radiation cut that honours the ground option, as ``(samples, source)``.
+    """A radiation cut that honors the ground option, as ``(samples, source)``.
 
     For "Free space" this defers to :func:`pattern_cut` (unchanged, PyNEC-preferred
     where present). For a ground choice it always uses the built-in MoM image model
@@ -217,17 +249,26 @@ def pattern_cut(kind: str, params: dict, plane: str = "azimuth",
 
 
 class AntennaModelerDialog(QDialog):
+    #: Added to the plot's description, so a cut is never taken for the other.
+    FREE_NOTE = "Free space."
+    GROUND_NOTE = "Over ground."
+
     def __init__(self, window) -> None:
         super().__init__(window)
         self._win = window
+        self._solved: tuple | None = None
         self.setWindowTitle("Antenna modeler")
         self.resize(620, 460)
         self._build()
         self._run()
 
+    def _say(self, text: str, kind) -> None:
+        """Announce what the readout already shows."""
+        announcer_for(self._win).say(text, kind, source=self, show=lambda _text: None)
+
     def _build(self) -> None:
         outer = QHBoxLayout(self)
-        self._plotw = PolarPlot(self)
+        self._plotw = PolarPlot(self, window=self._win)
         outer.addWidget(self._plotw, 1)
 
         side = QVBoxLayout()
@@ -247,11 +288,11 @@ class AntennaModelerDialog(QDialog):
             edit.returnPressed.connect(self._run)
 
         form.addRow("Antenna:", self._kind)
-        form.addRow("Driven length (λ):", self._driven)
-        self._refl_row = ("Reflector length (λ):", self._reflector)
-        self._dir_row = ("Director length (λ):", self._director)
-        self._refl_sp_row = ("Reflector spacing (λ):", self._refl_spacing)
-        self._dir_sp_row = ("Director spacing (λ):", self._dir_spacing)
+        form.addRow("Driven length (wavelengths):", self._driven)
+        self._refl_row = ("Reflector length (wavelengths):", self._reflector)
+        self._dir_row = ("Director length (wavelengths):", self._director)
+        self._refl_sp_row = ("Reflector spacing (wavelengths):", self._refl_spacing)
+        self._dir_sp_row = ("Director spacing (wavelengths):", self._dir_spacing)
         form.addRow(*self._refl_row)
         form.addRow(*self._dir_row)
         form.addRow(*self._refl_sp_row)
@@ -272,25 +313,25 @@ class AntennaModelerDialog(QDialog):
         form.addRow("Ground:", self._ground)
 
         self._height = QLineEdit("0.5", self)
-        self._height.setToolTip("Height of the antenna base above ground (λ).")
+        self._height.setToolTip("Height of the antenna base above ground, in wavelengths.")
         self._height.editingFinished.connect(self._plot_pattern)
         self._height.returnPressed.connect(self._plot_pattern)
-        self._height_row = ("Height above ground (λ):", self._height)
+        self._height_row = ("Height above ground (wavelengths):", self._height)
         form.addRow(*self._height_row)
         side.addLayout(form)
 
         run_btn = QPushButton("Run model", self)
-        run_btn.clicked.connect(self._run)
+        run_btn.clicked.connect(self._run_pressed)
         side.addWidget(run_btn)
 
         pat_btn = QPushButton("Radiation pattern", self)
         pat_btn.setToolTip(
             "Compute an azimuth/elevation cut and plot it (free space or over "
             "ground per the Ground option)")
-        pat_btn.clicked.connect(self._plot_pattern)
+        pat_btn.clicked.connect(self._pattern_pressed)
         side.addWidget(pat_btn)
 
-        sheet_btn = QPushButton("Pattern → sheet", self)
+        sheet_btn = QPushButton("Pattern to sheet", self)
         sheet_btn.setToolTip("Write the (angle, gain) samples to a new sheet")
         sheet_btn.clicked.connect(self._pattern_to_sheet)
         side.addWidget(sheet_btn)
@@ -350,41 +391,64 @@ class AntennaModelerDialog(QDialog):
             }
         return "dipole", {"driven": float(self._driven.text())}
 
+    def _solve(self):
+        """``(kind, wires, feed, result)`` for the form, in free space.
+
+        The last solution is kept: the plot and the readout both need it."""
+        from ...core.science import wire_mom
+
+        kind, params = self._params()
+        key = (kind, tuple(sorted(params.items())))
+        if self._solved is None or self._solved[0] != key:
+            wires, feed = build_geometry(kind, params)
+            result = wire_mom.solve(wires, [(0, feed, 1.0)])
+            self._solved = key, (kind, wires, feed, result)
+        return self._solved[1]
+
     def analyze(self) -> dict:
         """Solve the current geometry (UI-free); returns a results dict."""
         from ...core.science import wire_mom
 
-        kind, params = self._params()
-        wires, feed = build_geometry(kind, params)
-        result = wire_mom.solve(wires, [(0, feed, 1.0)])
+        kind, wires, feed, result = self._solve()
         zin = result["feed_impedance"][(0, feed)]
+        pattern = azimuth_pattern(wires, result)
         out = {
             "kind": kind,
             "gain_dbi": directivity_dbi(wires, result),
             "zin": zin,
-            "pattern": azimuth_pattern(wires, result),
+            "pattern": pattern,
+            # A long wire beams off the horizon, so this can be under the gain.
+            "azimuth_peak_dbi": cut_peak_dbi(wires, result, pattern, "azimuth"),
         }
         # Front-to-back is only meaningful for a directional array.
         out["front_to_back_db"] = (
             wire_mom.front_to_back_db(wires, result) if kind == "yagi" else None)
         return out
 
-    def _run(self) -> None:
+    def _run_pressed(self) -> None:
+        ok = self._run()
+        self._say(self._readout.text().replace("\n", ", "), RESULT if ok else ERROR)
+
+    def _run(self) -> bool:
+        """Solve, plot and write the readout; False if a dimension is unusable."""
         try:
             res = self.analyze()
         except (ValueError, KeyError, ZeroDivisionError):
             self._readout.setText("Dimensions must be positive numbers (in wavelengths).")
-            return
-        self._plotw.set_samples(res["pattern"])
+            return False
+        self._plotw.set_samples(res["pattern"], peak_dbi=res["azimuth_peak_dbi"],
+                                front_to_back_db=res["front_to_back_db"],
+                                note=self.FREE_NOTE)
         zin = res["zin"]
         sign = "+" if zin.imag >= 0 else "-"
         lines = [
             f"Gain: {res['gain_dbi']:.2f} dBi",
-            f"Zin: {zin.real:.1f} {sign} j{abs(zin.imag):.1f} Ω",
+            f"Zin: {zin.real:.1f} {sign} j{abs(zin.imag):.1f} ohms",
         ]
         if res["front_to_back_db"] is not None:
-            lines.insert(1, f"Front/back: {res['front_to_back_db']:.1f} dB")
+            lines.insert(1, f"Front-to-back: {res['front_to_back_db']:.1f} dB")
         self._readout.setText("\n".join(lines))
+        return True
 
     # --- radiation-pattern read-back ---------------------------------------
 
@@ -433,13 +497,43 @@ class AntennaModelerDialog(QDialog):
             tag = f"(over ground, h={self._ground_height():g}λ)"
         return f"{kind.capitalize()} {plane} pattern {tag} — {src}"
 
-    def _plot_pattern(self) -> None:
+    def _pattern_pressed(self) -> None:
+        if self._plot_pattern():
+            self._say(self._plotw.reading() + ". " + self._readout.text().split("\n")[0],
+                      RESULT)
+        else:
+            self._say(self._readout.text(), ERROR)
+
+    def _peak_dbi(self, samples: list) -> float | None:
+        """Gain at the cut's peak; None when another solver drew the cut."""
+        if self._pattern_source == "pynec":
+            return None
+        _kind, wires, _feed, result = self._solve()
+        ground, height = ground_from_choice(self._ground_choice(), self._ground_height())
+        return cut_peak_dbi(raise_to_height(wires, height), result, samples,
+                            self._selected_plane(), ground)
+
+    def _plot_pattern(self) -> bool:
+        """Compute and plot the chosen cut; False if a dimension is unusable."""
+        from ...core.science import wire_mom
+
         try:
             samples, source = self.compute_pattern()
+            peak = self._peak_dbi(samples)
+            back = None
+            if self._is_yagi() and self._selected_plane() == "azimuth":
+                # At the horizon an image adds the same to front and rear.
+                _kind, wires, _feed, result = self._solve()
+                back = wire_mom.front_to_back_db(wires, result)
         except (ValueError, KeyError, ZeroDivisionError):
             self._readout.setText("Dimensions must be positive numbers (in wavelengths).")
-            return
-        self._plotw.set_samples(samples, decibels=True)   # compute_pattern is dB-scaled
+            return False
+        elevation = self._selected_plane() == "elevation"
+        where = self.GROUND_NOTE if self._over_ground() else self.FREE_NOTE
+        self._plotw.set_samples(             # compute_pattern is dB-scaled
+            samples, decibels=True, peak_dbi=peak, front_to_back_db=back,
+            word="Angle" if elevation else "Bearing",
+            note=where + (" Angle 0 is straight up." if elevation else ""))
         plane = self._selected_plane().capitalize()
         src = self._source_label()
         if self._over_ground():
@@ -453,6 +547,7 @@ class AntennaModelerDialog(QDialog):
         self._readout.setText(
             f"{plane} pattern {self._ground_caveat()}\n"
             f"Source: {src}\n{note}")
+        return True
 
     def _pattern_to_sheet(self) -> None:
         from ...core.science import wire_mom
@@ -485,7 +580,7 @@ class AntennaModelerDialog(QDialog):
         self._win._doc.mark_dirty()
         self._win.refresh_table()
         self._win._set_status(
-            f"Radiation pattern -> sheet '{name}' {self._ground_caveat()}")
+            f"Pattern written to sheet {name} {self._ground_caveat()}", RESULT)
 
     def _export_pattern_svg(self) -> None:
         from pathlib import Path
@@ -510,4 +605,4 @@ class AntennaModelerDialog(QDialog):
         except OSError as exc:
             QMessageBox.warning(self, "Export pattern SVG", str(exc))
             return
-        self._win._set_status(f"Saved pattern SVG: {Path(path).name}")
+        self._win._set_status(f"Saved pattern SVG: {Path(path).name}", RESULT)

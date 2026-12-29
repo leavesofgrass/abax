@@ -164,9 +164,8 @@ def smith_svg(points, z0=50.0, *, show_vswr=None, size: int = 360,
         parts.append(f'<text x="{cx:.2f}" y="14" text-anchor="middle" '
                      f'font-family="sans-serif" font-size="12">'
                      f'{_svg_escape(title)}</text>')
-    parts.append("</svg>")
-    from .svgaccess import make_accessible
+    from .chartsvg import finish_svg
 
-    return make_accessible("\n".join(parts), title or "Smith chart",
-                           description if description is not None
-                           else describe_smith(points, z0))
+    return finish_svg(parts, title or "Smith chart",
+                      description if description is not None
+                      else describe_smith(points, z0))

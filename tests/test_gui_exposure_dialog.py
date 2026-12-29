@@ -83,7 +83,7 @@ def test_dialog_accessibility_and_errors(win):
     assert any(DISCLAIMER == lbl.text() for lbl in dlg.findChildren(type(dlg.panel.summary)))
     # custom reflection factor is only editable when "Custom" is chosen
     assert not dlg.custom.isEnabled()
-    dlg.refl.setCurrentIndex(2)
+    dlg.refl.setCurrentIndex(dlg.refl.findText("Custom factor"))
     assert dlg.custom.isEnabled()
     dlg.custom.setText("2.5")
     dlg.compute()

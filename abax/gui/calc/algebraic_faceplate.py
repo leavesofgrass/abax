@@ -7,6 +7,7 @@ calculator panel can move numbers to/from the active spreadsheet cell.
 
 from __future__ import annotations
 
+from . import speech
 from .._qtcompat import QGridLayout, QLabel, QPushButton, Qt, QVBoxLayout, QWidget
 from ...core.calc.algebraic import AlgebraicCalc
 
@@ -21,6 +22,9 @@ _KEYS = [
     [("M+", "@madd"), ("MR", "@mrecall"), ("MC", "@mclear"), ("e", "e"), ("%", "%")],
 ]
 
+# Keys whose legend means something else on the other calculators.
+_NAMES = {"Deg": "Degrees or radians", "C": "Clear", "%": "Modulo"}
+
 
 class AlgebraicFaceplate(QWidget):
     def __init__(self, parent=None) -> None:
@@ -30,6 +34,10 @@ class AlgebraicFaceplate(QWidget):
         if s is not None:                       # restore the saved Deg/Rad mode
             self._calc.set_degrees(bool(getattr(s, "calc_degrees", False)))
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName("Algebraic calculator")
+        self.setAccessibleDescription(
+            "Space reads the display. Type an expression, then Enter. "
+            "Escape clears it.")
         layout = QVBoxLayout(self)
         self._display = QLabel("0", self)
         self._display.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -43,6 +51,7 @@ class AlgebraicFaceplate(QWidget):
         for r, row in enumerate(_KEYS):
             for c, (label, action) in enumerate(row):
                 btn = QPushButton(label, self)
+                btn.setAccessibleName(_NAMES.get(label) or speech.words_for(label))
                 btn.setMinimumSize(42, 34)
                 btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                 btn.clicked.connect(lambda _=False, a=action: self._do(a))
@@ -78,7 +87,7 @@ class AlgebraicFaceplate(QWidget):
         elif action == "@bksp":
             self._calc.backspace()
         elif action == "@equals":
-            self._calc.equals()
+            result = self._calc.equals()
         elif action == "@madd":
             self._calc.memory_add()
         elif action == "@mrecall":
@@ -93,16 +102,34 @@ class AlgebraicFaceplate(QWidget):
         else:
             self._calc.input(action)
         self._refresh()
+        if action == "@equals":
+            if result == "Error":
+                speech.say_error(self, "Error, check the expression")
+            else:
+                speech.say_result(self, speech.spoken_number(result))
+        elif action == "@deg":
+            speech.say_mode(self, self._angle_words().capitalize())
+
+    def _angle_words(self) -> str:
+        return "degrees" if self._calc.degrees else "radians"
+
+    def display_words(self) -> str:
+        """The display in words, for the read key."""
+        text = speech.spoken_text(self._calc.display or "0")
+        return f"{text}, {self._angle_words()}"
 
     def _refresh(self) -> None:
         text = self._calc.display or "0"
         mode = "DEG" if self._calc.degrees else "RAD"
         self._display.setText(f"{text}    {mode}")
+        self._display.setAccessibleName(f"Display {self.display_words()}")
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         text = event.text()
         key = event.key()
-        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Equal):
+        if speech.is_read_key(event):
+            speech.read_display(self)
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Equal):
             self._do("@equals")
         elif key == Qt.Key.Key_Backspace:
             self._do("@bksp")

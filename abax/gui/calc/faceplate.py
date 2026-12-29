@@ -19,8 +19,10 @@ GUI, so this paint-heavy widget runs on PySide6 or PyQt6 unchanged.
 
 from __future__ import annotations
 
+import calendar
 import math
 
+from . import speech
 from .._qtcompat import (
     QBrush,
     QColor,
@@ -195,8 +197,86 @@ MODELS = {
 }
 DEFAULT_MODEL = "16c"
 
+# Keys that finish no calculation: they stay silent, as digits do.
+_SILENT = frozenset({"", "f", "g", "ENTER", "backspace"})
 
-class VoyagerFaceplate(QWidget):
+
+class SpokenKeypad:
+    """The words of an RPN faceplate, drawn or built from pictures.
+
+    A mixin over a widget with ``_keypad``, ``_legends`` (button number to
+    primary, gold and blue legend) and an ``_lcd`` label.
+    """
+
+    _key_buttons = None
+
+    def _word(self, legend: str) -> str:
+        if legend == "INT" and "PMT" in self._labels:
+            return "Interest"             # the 12C's INT is not the 15C's
+        return speech.words_for(legend) if legend else ""
+
+    def _name_keys(self, numbers) -> None:
+        """Put a named button over each key; ``numbers`` in drawing order."""
+        if self._key_buttons is not None:
+            self._key_buttons.discard()
+        self._named = [n for n in numbers if self._legends.get(n, ("",))[0]]
+        keys = []
+        for n in self._named:
+            primary, gold, blue = self._legends[n]
+            shifted = [f"{color} {self._word(legend)}" for color, legend in
+                       (("Gold f", gold), ("Blue g", blue)) if legend]
+            keys.append((self._word(primary), ", ".join(shifted),
+                         lambda number=n: self._press(number)))
+        self._key_buttons = speech.KeyButtons(self, keys)
+
+    def _describe(self) -> None:
+        letters = ", A to F" if "HEX" in self._labels else ""
+        self.setAccessibleDescription(
+            f"Space reads the display. Type digits{letters}, the four "
+            "operators, Enter and Backspace.")
+
+    def display_words(self) -> str:
+        """The display in words, with a waiting shift or register key."""
+        kp = self._keypad
+        said = [speech.spoken_number(kp.display())]
+        if kp.shift:
+            said.append("gold f is on" if kp.shift == "f" else "blue g is on")
+        if kp.pending:
+            said.append("store to which register" if kp.pending == "sto"
+                        else "recall which register")
+        if kp.message:
+            said.append(speech.clean(kp.message))
+        return ", ".join(said)
+
+    def _name_display(self) -> None:
+        self._lcd.setAccessibleName(
+            f"Display {speech.spoken_number(self._keypad.display())}")
+
+    def _active_legend(self, number: int) -> str:
+        column = {"f": 1, "g": 2}.get(self._keypad.shift, 0)
+        return self._legends.get(number, ("", "", ""))[column]
+
+    def _say_press(self, legend: str) -> None:
+        """Announce what pressing ``legend`` finished, if it finished anything."""
+        kp = self._keypad
+        if kp.message:
+            day = dict(zip(calendar.day_abbr, calendar.day_name)).get(kp.message)
+            if legend == "DATE" and day:
+                speech.say_result(
+                    self, f"{speech.spoken_number(kp.display())}, {day}")
+            elif legend in ("D.MY", "M.DY"):
+                speech.say_mode(self, self._word(legend))
+            elif not legend:
+                speech.say_error(self, "Nothing on that key")
+            else:
+                speech.say_error(self, speech.clean(kp.message))
+            return
+        waiting = kp.entry or kp.shift or kp.pending or getattr(kp, "hyp", "")
+        if not waiting and legend not in _SILENT:
+            speech.say_result(self, speech.spoken_number(kp.display()))
+
+
+class VoyagerFaceplate(SpokenKeypad, QWidget):
     """Procedurally-drawn HP-15C Voyager faceplate over a :class:`VoyagerKeypad`.
 
     Mouse clicks on a key call ``keypad.press(number)`` and refresh the LCD; the
@@ -220,6 +300,8 @@ class VoyagerFaceplate(QWidget):
         self.setObjectName("voyagerFaceplate")
         self.setAccessibleName(f"{model_name} RPN calculator")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._describe()
+        self._name_keys([key.number for key in self._keys])
 
         self._lcd = QLabel(self)
         self._lcd.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -316,12 +398,12 @@ class VoyagerFaceplate(QWidget):
         # Primary on the top face. f/g show their own colored glyph.
         if key.primary:
             if key.number == _KEY_F:
-                colour = _GOLD
+                color = _GOLD
             elif key.number == _KEY_G:
-                colour = _BLUE
+                color = _BLUE
             else:
-                colour = _PRIMARY
-            self._text(p, x, y, w, top_h, key.primary, colour, 8.0, bold=True)
+                color = _PRIMARY
+            self._text(p, x, y, w, top_h, key.primary, color, 8.0, bold=True)
         # Blue (g) legend ON the key's front face (as on the real Voyager).
         if key.blue:
             self._text(p, x - 3, y + top_h, w + 6, skirt, key.blue,
@@ -331,14 +413,14 @@ class VoyagerFaceplate(QWidget):
             self._text(p, x - 6, y - 10, w + 12, 9, key.gold,
                        _GOLD, _legend_size(key.gold))
 
-    def _text(self, p: QPainter, x, y, w, h, text, colour, size,
+    def _text(self, p: QPainter, x, y, w, h, text, color, size,
               bold: bool = False) -> None:
         font = QFont()
         font.setStyleHint(QFont.StyleHint.SansSerif)
         font.setPointSizeF(size)
         font.setBold(bold)
         p.setFont(font)
-        p.setPen(QColor(colour))
+        p.setPen(QColor(color))
         p.drawText(QRectF(x, y, w, h), int(Qt.AlignmentFlag.AlignCenter), text)
 
     def _draw_badge(self, p: QPainter) -> None:
@@ -399,6 +481,8 @@ class VoyagerFaceplate(QWidget):
         ix, iy = _LCD_W * _LCD_INSET_X, _LCD_H * _LCD_INSET_Y
         self._lcd.setGeometry(self._canvas_rect(
             _LCD_X + ix, _LCD_Y + iy, _LCD_W - 2 * ix, _LCD_H - 2 * iy))
+        self._key_buttons.place([self._canvas_rect(k.x, k.y, k.w, k.h)
+                                 for k in self._keys if k.number in self._named])
         fs = max(8.0, 22.0 * self._scale)
         f = self._lcd.font()
         f.setPointSizeF(fs)
@@ -422,14 +506,20 @@ class VoyagerFaceplate(QWidget):
 
     def _refresh_lcd(self) -> None:
         self._lcd.setText(self._keypad.display())
+        self._name_display()
 
     def _press(self, number: int) -> None:
+        legend = self._active_legend(number)
         self._keypad.press(number)
         self._base = self._compose_base()   # f/g highlight may have changed
         self._refresh_lcd()
         self.update()
+        self._say_press(legend)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        if speech.is_read_key(event):
+            speech.read_display(self)
+            return
         btn = _button_for_event(event, self._keymap, self._labels)
         if btn is not None:
             self._press(btn)
@@ -445,6 +535,9 @@ class VoyagerFaceplate(QWidget):
         self._keymap = _build_keymap(legends)
         self._labels = {p: n for n, (p, _g, _b) in legends.items()}
         self._keys = _build_keys(legends)
+        self.setAccessibleName(f"{model_name} RPN calculator")
+        self._describe()
+        self._name_keys([key.number for key in self._keys])
         self._base = self._compose_base()
         self._recompute_geometry()
         self._refresh_lcd()
@@ -485,4 +578,5 @@ class VoyagerFaceplate(QWidget):
             k = self._pressed
             p.fillRect(self._canvas_rect(k.x, k.y, k.w, k.h),
                        QColor(0, 0, 0, 70))
+        speech.paint_focus(p, self)
         p.end()
