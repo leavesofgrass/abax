@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import math
 
+from ._held_key import say_after_key, settle_timer
 from .._qtcompat import (
     QBrush,
     QColor,
@@ -170,6 +171,7 @@ class SmithChart(QWidget):
         self._stops: list[tuple[str, complex]] = []
         self._z0 = 50.0
         self._cursor = 0
+        self._settled = settle_timer(self, self._say_reading)
         self._load: complex | None = None
         self._vswr_label = ""
         self._path: list[complex] = []
@@ -207,6 +209,10 @@ class SmithChart(QWidget):
             return
         event.accept()
         self._cursor = min(last, max(0, places[event.key()]))
+        self.update()
+        say_after_key(self._settled, event, self._say_reading)
+
+    def _say_reading(self) -> None:
         announcer_for(self._win).say(self.reading(), RESULT, source=self,
                                      show=lambda _text: self.update())
 

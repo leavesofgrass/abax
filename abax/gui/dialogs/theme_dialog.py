@@ -17,7 +17,6 @@ from .._qtcompat import (
     QVBoxLayout,
 )
 from ..theming import PRESETS, theme_for
-from ...settings import startup_theme
 
 _NICE = {
     "galaxy": "Galaxy (default)",
@@ -48,7 +47,9 @@ class ThemeDialog(QDialog):
     def _build(self) -> None:
         layout = QVBoxLayout(self)
         # Under the high-contrast setting a choice is saved but not shown.
-        kept = startup_theme(self._win._settings) != self._original
+        # The setting is asked, not the theme: High contrast may also be the
+        # saved theme, and then the two names are the same.
+        kept = bool(getattr(self._win._settings, "high_contrast", False))
         hint = ("High contrast is on. Your choice is saved for when it is off."
                 if kept else "Each theme is previewed as you choose it.")
         label = QLabel(hint, self)

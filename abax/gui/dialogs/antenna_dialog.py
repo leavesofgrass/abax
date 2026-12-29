@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+from ._held_key import say_after_key, settle_timer
 from .._qtcompat import (
     QColor,
     QComboBox,
@@ -67,6 +68,7 @@ class PolarPlot(QWidget):
         self._peak_dbi: float | None = None
         self._word = "Bearing"
         self._cursor = 0
+        self._settled = settle_timer(self, self._say_reading)
         set_description(self, "No pattern to show.")
 
     def set_samples(self, samples: list, *, decibels: bool = False,
@@ -190,6 +192,10 @@ class PolarPlot(QWidget):
             super().keyPressEvent(event)
             return
         event.accept()
+        self.update()
+        say_after_key(self._settled, event, self._say_reading)
+
+    def _say_reading(self) -> None:
         announcer_for(self._win).say(self.reading(), RESULT, source=self,
                                      show=lambda _text: self.update())
 

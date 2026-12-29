@@ -269,6 +269,16 @@ class CondFormatDialog(QDialog):
         else:
             value = self._value.text().strip() or None if kind in _VALUE else None
             value2 = self._value2.text().strip() or None if kind in _VALUE2_KINDS else None
+            # A rule with no value matches nothing, and would be named "None".
+            for needed, got, field, words in (
+                    (kind in _VALUE, value, self._value, "No value entered"),
+                    (kind in _VALUE2_KINDS, value2, self._value2,
+                     "No second value entered")):
+                if needed and got is None:
+                    announcer_for(self._win).say(words, ERROR, source=self,
+                                                 show=self._help.setText)
+                    field.setFocus()
+                    return
             color = self._color
             css = self._css.text().strip()
         rule = CondRule(

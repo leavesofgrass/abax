@@ -26,7 +26,7 @@ from .._qtcompat import QColor, QPen, QPushButton, Qt
 from ..announce import ERROR, MODE, RESULT, announcer_for
 
 __all__ = ["KeyButtons", "clean", "is_read_key", "paint_focus", "read_display",
-           "say_error", "say_mode", "say_result", "spoken_number",
+           "say_error", "say_mode", "say_result", "spoken_message", "spoken_number",
            "spoken_text", "window_of", "words_for"]
 
 # Legends and menu items whose spoken form is not the legend itself.
@@ -192,6 +192,26 @@ def spoken_text(expression: str) -> str:
 def clean(message: str) -> str:
     """A core message without the dashes a Braille display would show."""
     return message.replace(" — ", ", ").replace("—", ", ")
+
+
+# What a keypad says a key cannot do, and the same in fewer words.
+_REASONS = {
+    "not implemented": "Not available",
+    "needs program/solver memory (use the console)": "Console only",
+}
+
+
+def spoken_message(message: str) -> str:
+    """A keypad message with its key legend in words, and the news first.
+
+    ``x<=y: not implemented`` becomes ``Not available: X at most Y``: the raw
+    legend is noise on a Braille display, and the reader knows which key was
+    pressed before knowing what went wrong.
+    """
+    legend, _, reason = message.partition(": ")
+    if reason in _REASONS:
+        return f"{_REASONS[reason]}: {words_for(legend)}"
+    return clean(message)
 
 
 def window_of(widget):

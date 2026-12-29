@@ -62,6 +62,9 @@ _HYP: dict[str, dict[str, str]] = {
     "g": {"SIN": "asinh", "COS": "acosh", "TAN": "atanh"},
 }
 
+#: The message when a function is given a number it has no answer for.
+OUT_OF_RANGE = "Out of range"
+
 # Keys that need program memory or a solver/matrix subsystem the immediate-mode
 # keypad doesn't provide — reported distinctly from a genuinely unknown key.
 _PROGRAM_KEYS: frozenset = frozenset({
@@ -220,6 +223,8 @@ class VoyagerKeypad:
                 self.rpn.feed(token)
             except RPNError as exc:
                 self.message = str(exc)
+            except (ValueError, OverflowError):
+                self.message = OUT_OF_RANGE
             return
         self.hyp = ""
 
@@ -239,6 +244,10 @@ class VoyagerKeypad:
             self.rpn.feed(token)
         except RPNError as exc:
             self.message = str(exc)
+        except (ValueError, OverflowError):
+            # Inverse sine of 3, or the log of a negative number: the math
+            # library refuses, and the key press must not end in a traceback.
+            self.message = OUT_OF_RANGE
 
     # --- statistics registers (via science.financial.Stats) ---------------
 

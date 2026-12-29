@@ -245,7 +245,7 @@ class SpokenKeypad:
             said.append("store to which register" if kp.pending == "sto"
                         else "recall which register")
         if kp.message:
-            said.append(speech.clean(kp.message))
+            said.append(speech.spoken_message(kp.message))
         return ", ".join(said)
 
     def _name_display(self) -> None:
@@ -269,7 +269,7 @@ class SpokenKeypad:
             elif not legend:
                 speech.say_error(self, "Nothing on that key")
             else:
-                speech.say_error(self, speech.clean(kp.message))
+                speech.say_error(self, speech.spoken_message(kp.message))
             return
         waiting = kp.entry or kp.shift or kp.pending or getattr(kp, "hyp", "")
         if not waiting and legend not in _SILENT:

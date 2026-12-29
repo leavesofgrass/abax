@@ -411,6 +411,17 @@ class PreferencesDialog(QDialog):
         s = self._settings
 
         # --- live appearance -------------------------------------------------
+        # High contrast first: it decides whether a theme chosen below shows.
+        contrast = self._high_contrast.isChecked()
+        if contrast != bool(getattr(s, "high_contrast", False)):
+            from ..announce import RESULT
+
+            s.high_contrast = contrast
+            if hasattr(win, "apply_current_theme"):
+                win.apply_current_theme()
+            if hasattr(win, "_set_status"):
+                win._set_status(f"High contrast {'on' if contrast else 'off'}", RESULT)
+
         theme = self._theme.currentData()
         if theme != getattr(s, "theme", None):
             win.set_theme(theme)
@@ -442,8 +453,7 @@ class PreferencesDialog(QDialog):
         # --- deferred (persist now; take effect on next use) -----------------
         # Accessibility toggles: persisted here; the front-ends read them live
         # (the GUI speak-on-move hook lives in the grid view, the TUI reader mode
-        # in the TUI). high_contrast is honoured on the next theme apply / launch.
-        s.high_contrast = self._high_contrast.isChecked()
+        # in the TUI). High contrast is applied above, with the appearance.
         s.speak_on_move = self._speak_on_move.isChecked()
         s.announce_level = self._announce.currentData()   # read on every message
         s.vim_start_mode = self._vim_start.currentData()  # read at the next launch

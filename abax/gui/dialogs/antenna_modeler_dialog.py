@@ -285,7 +285,7 @@ class AntennaModelerDialog(QDialog):
         for edit in (self._driven, self._reflector, self._director,
                      self._refl_spacing, self._dir_spacing):
             edit.editingFinished.connect(self._run)
-            edit.returnPressed.connect(self._run)
+            edit.returnPressed.connect(self._run_pressed)   # Enter says the result
 
         form.addRow("Antenna:", self._kind)
         form.addRow("Driven length (wavelengths):", self._driven)
@@ -315,7 +315,7 @@ class AntennaModelerDialog(QDialog):
         self._height = QLineEdit("0.5", self)
         self._height.setToolTip("Height of the antenna base above ground, in wavelengths.")
         self._height.editingFinished.connect(self._plot_pattern)
-        self._height.returnPressed.connect(self._plot_pattern)
+        self._height.returnPressed.connect(self._pattern_pressed)  # and says it
         self._height_row = ("Height above ground (wavelengths):", self._height)
         form.addRow(*self._height_row)
         side.addLayout(form)
@@ -339,6 +339,10 @@ class AntennaModelerDialog(QDialog):
         svg_btn = QPushButton("Export pattern SVG...", self)
         svg_btn.clicked.connect(self._export_pattern_svg)
         side.addWidget(svg_btn)
+        # Enter in a field must not also press a button: "Run model" would
+        # redraw in free space over the pattern the field has just drawn.
+        for button in (run_btn, pat_btn, sheet_btn, svg_btn):
+            button.setAutoDefault(False)
 
         # Cached from the last pattern compute, for the sheet / SVG writers.
         self._pattern: list = []
@@ -440,7 +444,8 @@ class AntennaModelerDialog(QDialog):
                                 front_to_back_db=res["front_to_back_db"],
                                 note=self.FREE_NOTE)
         zin = res["zin"]
-        sign = "+" if zin.imag >= 0 else "-"
+        # In words: a screen reader can skip a hyphen, which flips the sign.
+        sign = "plus" if zin.imag >= 0 else "minus"
         lines = [
             f"Gain: {res['gain_dbi']:.2f} dBi",
             f"Zin: {zin.real:.1f} {sign} j{abs(zin.imag):.1f} ohms",
