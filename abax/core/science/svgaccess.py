@@ -14,6 +14,10 @@ import hashlib
 import re
 
 _SVG_OPEN = re.compile(r"<svg\b([^>]*)>", re.IGNORECASE)
+_LABELLED = re.compile(r'\s+aria-labelledby="[^"]*"')
+# The title and description this module itself puts first inside the root.
+_OLD_WORDS = re.compile(
+    r"\s*<title\b[^>]*>.*?</title>(?:\s*<desc\b[^>]*>.*?</desc>)?", re.DOTALL)
 
 
 def _esc(text: str) -> str:
@@ -35,7 +39,13 @@ def make_accessible(svg: str, title: str, desc: str = "") -> str:
         raise ValueError("no <svg> element found")
     uid = hashlib.sha1(f"{title}\n{desc}".encode()).hexdigest()[:10]
     t_id, d_id = f"t-{uid}", f"d-{uid}"
-    attrs = m.group(1)
+    # A chart named once already (the chart emitters name their own output)
+    # is renamed, not named twice: a second ``aria-labelledby`` is not XML.
+    attrs = _LABELLED.sub("", m.group(1))
+    rest = svg[m.end():]
+    old = _OLD_WORDS.match(rest)
+    if old is not None:
+        rest = rest[old.end():]
     self_closing = attrs.rstrip().endswith("/")
     if self_closing:
         attrs = attrs.rstrip()[:-1]
@@ -50,4 +60,4 @@ def make_accessible(svg: str, title: str, desc: str = "") -> str:
         replacement = f"<svg{attrs}>{children}</svg>"
     else:
         replacement = f"<svg{attrs}>\n{children}"
-    return svg[: m.start()] + replacement + svg[m.end():]
+    return svg[: m.start()] + replacement + rest

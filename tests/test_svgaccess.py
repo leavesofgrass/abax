@@ -70,3 +70,26 @@ def test_polar_svg_linear_and_db_descriptions_agree():
     _check(antenna.polar_svg(lin, title="Half-wave dipole"), "Half-wave dipole",
            "Maximum 1.00 at 90 degrees")
     assert antenna.describe_polar([]) == "Polar radiation pattern with no data."
+
+
+def test_naming_a_chart_twice_replaces_the_first_words():
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect/></svg>'
+    once = make_accessible(svg, "First", "The first words.")
+    twice = make_accessible(once, "Second", "The second words.")
+    _check(twice, "Second", "The second words.")       # parses: one attribute
+    assert "First" not in twice and "first words" not in twice
+    assert twice.count("<title") == 1 and twice.count("<desc") == 1
+    assert twice.count("<rect/>") == 1                 # the drawing is kept
+    # A second name with no description drops the old description too.
+    plain = make_accessible(once, "Third")
+    assert _root(plain).get("aria-labelledby").split() == [_root(plain)[0].get("id")]
+    assert "<desc" not in plain
+
+
+def test_the_iq_export_wraps_a_chart_that_is_already_named():
+    from abax.core.science import chartsvg
+
+    inner = chartsvg.scatter_svg([(0.0, 1.0), (1.0, 0.0)], title="I/Q constellation")
+    assert 'role="img"' in inner                       # already named by the chart
+    _check(make_accessible(inner, "I/Q constellation", "Scatter plot of 2 I/Q symbols."),
+           "I/Q constellation", "2 I/Q symbols")
