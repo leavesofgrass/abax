@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import pathlib
 from datetime import date
+from html import unescape
 from xml.sax.saxutils import escape
 
 from abax.core.pm.pmsvg import gantt_svg, timeline_svg
 from abax.core.pm.projects import Project
 from abax.core.pm.taskmodel import Task
+from abax.core.science.svgaccess import make_accessible
 
 __all__ = [
     "export_gantt_svg",
@@ -74,6 +76,14 @@ def _legend_svg(width: int = 800) -> str:
                 f'<rect x="{x}" y="{y}" width="14" height="12" rx="2" '
                 f'fill="{colour}"/>'
             )
+            if colour == _CRITICAL:
+                # The same dashed border the chart puts on a critical task,
+                # so the key does not rest on the colour.
+                parts.append(
+                    f'<rect x="{x}" y="{y}" width="14" height="12" rx="2" '
+                    f'fill="none" stroke="black" stroke-width="2" '
+                    f'stroke-dasharray="5,3"/>'
+                )
         elif kind == "diamond":
             cx = x + 7
             cy = y + 6
@@ -125,17 +135,27 @@ def _combine_svgs(*svgs: str, width: int = 800) -> str:
     ]
 
     y_offset = 0
-    for svg_str, h in blocks:
+    name = words = ""
+    for n, (svg_str, h) in enumerate(blocks):
         # Strip the outer <svg> and </svg> tags, embed as a <g>.
         inner = re.sub(r"<svg[^>]*>", "", svg_str, count=1)
         inner = re.sub(r"</svg>\s*$", "", inner)
+        if n == 0:
+            # The first chart's title and description name the whole file:
+            # left inside a group, they would name nothing.
+            named = re.match(r"\s*<title\b[^>]*>(.*?)</title>"
+                             r"(?:\s*<desc\b[^>]*>(.*?)</desc>)?", inner, re.DOTALL)
+            if named is not None:
+                name, words = unescape(named.group(1)), unescape(named.group(2) or "")
+                inner = inner[named.end():]
         parts.append(f'<g transform="translate(0,{y_offset})">')
         parts.append(inner)
         parts.append("</g>")
         y_offset += h
 
     parts.append("</svg>")
-    return "\n".join(parts)
+    combined = "\n".join(parts)
+    return make_accessible(combined, name, words) if name.strip() else combined
 
 
 # -------------------------------------------------------------------

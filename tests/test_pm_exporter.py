@@ -85,6 +85,29 @@ class TestExportGanttSvg:
         # The legend text should NOT appear.
         assert "Critical path" not in content
 
+    def test_the_file_with_a_legend_keeps_its_name_and_words(self, tmp_path):
+        import xml.etree.ElementTree as ET
+
+        ns = "{http://www.w3.org/2000/svg}"
+        plain, keyed = tmp_path / "plain.svg", tmp_path / "keyed.svg"
+        export_gantt_svg(_make_tasks(), plain, critical={"T2"}, show_legend=False)
+        export_gantt_svg(_make_tasks(), keyed, critical={"T2"})
+        want = ET.fromstring(plain.read_text(encoding="utf-8"))
+        root = ET.fromstring(keyed.read_text(encoding="utf-8"))
+        assert want.get("role") == "img" and root.get("role") == "img"
+        ids = root.get("aria-labelledby").split()
+        title, desc = root[0], root[1]
+        assert title.tag == ns + "title" and title.get("id") == ids[0]
+        assert desc.tag == ns + "desc" and desc.get("id") == ids[1]
+        assert title.text == want[0].text and title.text.strip()
+        assert desc.text == want[1].text and "critical" in desc.text
+        # Named once: the words are not left behind inside the chart's group.
+        assert len(root.findall(".//" + ns + "title")) == 1
+
+    def test_the_legend_shows_critical_with_its_dashes(self):
+        legend = _legend_svg()
+        assert 'stroke-dasharray="5,3"' in legend
+
     def test_empty_task_list(self, tmp_path):
         out = tmp_path / "gantt.svg"
         export_gantt_svg([], out)
