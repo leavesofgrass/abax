@@ -56,6 +56,10 @@ HIGH_CONTRAST = Theme(
     fg_secondary="#dddddd",
     accent="#ffff00",
     border="#ffffff",
+    # Blue, yellow and orange, told apart without seeing red from green.
+    success="#7cc4ff",
+    warning="#ffe45c",
+    error="#ffa040",
 )
 
 # Dark themes matching the star / qv ecosystem palettes. apply_theme() renders

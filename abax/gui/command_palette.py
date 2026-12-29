@@ -4,6 +4,10 @@ A search box with fuzzy autocomplete over a filtered list of commands, in a
 clean floating panel. Keyboard-driven: type to filter, Up/Down (or PageUp/Down)
 to move, Enter to run the highlighted command, Esc to cancel. Replaces the old
 single-combobox prompt.
+
+**Spoken.** Focus stays in the search box, so a screen reader does not follow
+the list by itself. The active item, or after typing the number of matches, is
+announced once the keys pause: a held arrow key speaks only where it stops.
 """
 
 from __future__ import annotations
@@ -14,10 +18,17 @@ from ._qtcompat import (
     QLineEdit,
     QListWidget,
     Qt,
+    QTimer,
     QVBoxLayout,
 )
+from .announce import RESULT, announcer_for
 
 _WORD_STARTS = " /-—…(→.:"
+
+# How long the keys must pause before anything is spoken. A held arrow key
+# repeats faster than the first, and most people type faster than the second.
+_MOVE_PAUSE_MS = 100
+_TYPING_PAUSE_MS = 400
 
 
 def fuzzy_score(query: str, text: str) -> float | None:
@@ -62,6 +73,10 @@ class CommandPalette(QDialog):
         self._actions = list(actions.items())   # preserve insertion (grouped) order
         self._filtered: list = []
         self._chosen = None
+        self._pending = self._told = ""         # to say at the next pause, and said last
+        self._settled = QTimer(self)
+        self._settled.setSingleShot(True)
+        self._settled.timeout.connect(self._announce)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 10, 10, 10)
@@ -69,10 +84,13 @@ class CommandPalette(QDialog):
 
         self._input = QLineEdit(self)
         self._input.setPlaceholderText(self._placeholder)
+        self._input.setAccessibleName(self._placeholder.rstrip(".… "))
+        self._input.setAccessibleDescription("Up and Down choose, Enter runs")
         self._input.setClearButtonEnabled(True)
         lay.addWidget(self._input)
 
         self._list = QListWidget(self)
+        self._list.setAccessibleName("Matches")
         self._list.setUniformItemSizes(True)
         lay.addWidget(self._list)
 
@@ -85,9 +103,10 @@ class CommandPalette(QDialog):
         )
         self.resize(580, 440)
 
-        self._input.textChanged.connect(self._refilter)
+        self._input.textChanged.connect(self._on_typed)
         self._list.itemDoubleClicked.connect(lambda *_: self._accept_current())
         self._input.installEventFilter(self)
+        self._list.installEventFilter(self)
 
         self._refilter("")
         self._input.setFocus()
@@ -111,6 +130,33 @@ class CommandPalette(QDialog):
         if self._filtered:
             self._list.setCurrentRow(0)
 
+    def _on_typed(self, text: str) -> None:
+        self._refilter(text)
+        n = len(self._filtered)
+        self._say_soon(f"{n} match{'' if n == 1 else 'es'}, {self._active_label()}"
+                       if n else "No matches", _TYPING_PAUSE_MS)
+
+    # --- speech ----------------------------------------------------------
+    def _active_label(self) -> str:
+        return " ".join(self._filtered[self._list.currentRow()][0].split())
+
+    def _say_soon(self, text: str, pause_ms: int) -> None:
+        self._pending = text
+        self._settled.start(pause_ms)
+
+    def _announce(self) -> None:
+        """Say what is pending, unless it is what was said last."""
+        win = self.parentWidget()
+        if win is None or self._pending == self._told:
+            return
+        self._told = self._pending
+        announcer_for(win).say(self._pending, RESULT, source=self,
+                               show=lambda _text: None, remember=False)
+
+    def done(self, result: int) -> None:
+        self._settled.stop()
+        super().done(result)
+
     # --- keyboard --------------------------------------------------------
     def eventFilter(self, obj, event):
         if obj is self._input and event.type() == QEvent.Type.KeyPress:
@@ -123,8 +169,11 @@ class CommandPalette(QDialog):
                 self._move(10); return True
             if key == Qt.Key.Key_PageUp:
                 self._move(-10); return True
-            if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-                self._accept_current(); return True
+        # From the list too, where the other keys are the list's own.
+        if event.type() == QEvent.Type.KeyPress and event.key() in (
+                Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._accept_current()
+            return True
         return super().eventFilter(obj, event)
 
     def _move(self, delta: int) -> None:
@@ -133,6 +182,7 @@ class CommandPalette(QDialog):
             return
         row = max(0, min(n - 1, self._list.currentRow() + delta))
         self._list.setCurrentRow(row)
+        self._say_soon(f"{self._active_label()}, {row + 1} of {n}", _MOVE_PAUSE_MS)
 
     def _accept_current(self) -> None:
         row = self._list.currentRow()

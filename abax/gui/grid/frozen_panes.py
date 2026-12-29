@@ -53,11 +53,17 @@ class FrozenPanes(QObject):
 
     # -- overlay construction ---------------------------------------------
 
-    def _make_overlay(self) -> QTableView:
+    def _make_overlay(self, name: str) -> QTableView:
         ov = QTableView(self._main)
+        # Qt does not list it among the grid's children, but a reader that
+        # finds it another way should not meet a second, nameless table.
+        ov.setAccessibleName(f"{name}, a copy")
         ov.setModel(self._main.model())
         ov.setSelectionModel(self._main.selectionModel())  # selection shows through
         ov.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # The cursor is shared: without this a view scrolls itself to the
+        # cursor, away from the cells it is there to show.
+        ov.setAutoScroll(False)
         ov.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         ov.horizontalHeader().hide()
         ov.verticalHeader().hide()
@@ -76,8 +82,8 @@ class FrozenPanes(QObject):
         for ov in (self._top, self._left):
             if ov is not None:
                 ov.deleteLater()
-        self._top = self._make_overlay() if self.rows > 0 else None
-        self._left = self._make_overlay() if self.cols > 0 else None
+        self._top = self._make_overlay("Frozen rows") if self.rows > 0 else None
+        self._left = self._make_overlay("Frozen columns") if self.cols > 0 else None
 
     # -- sync (position + sizing + scroll) --------------------------------
 
@@ -85,8 +91,8 @@ class FrozenPanes(QObject):
         if not self.active:
             return
         m = self._main
-        vh_w = m.verticalHeader().width()
-        hh_h = m.horizontalHeader().height()
+        # Where the cells begin: past the headers and the theme's border.
+        left, top = m.viewport().x(), m.viewport().y()
         frozen_h = sum(m.rowHeight(r) for r in range(self.rows))
         frozen_w = sum(m.columnWidth(c) for c in range(self.cols))
         vp = m.viewport()
@@ -94,12 +100,12 @@ class FrozenPanes(QObject):
         if self._top is not None:
             self._match_columns(self._top)
             self._top.verticalScrollBar().setValue(0)  # pinned to the frozen rows
-            self._top.setGeometry(vh_w, hh_h, vp.width(), frozen_h)
+            self._top.setGeometry(left, top, vp.width(), frozen_h)
             self._top.raise_()
         if self._left is not None:
             self._match_columns(self._left)
             self._left.horizontalScrollBar().setValue(0)  # pinned to the frozen cols
-            self._left.setGeometry(vh_w, hh_h + frozen_h, frozen_w, vp.height() - frozen_h)
+            self._left.setGeometry(left, top + frozen_h, frozen_w, vp.height() - frozen_h)
             self._left.raise_()
         self._scroll()
 

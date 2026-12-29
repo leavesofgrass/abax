@@ -17,6 +17,7 @@ from .._qtcompat import (
     QVBoxLayout,
 )
 from ..theming import PRESETS, theme_for
+from ...settings import startup_theme
 
 _NICE = {
     "galaxy": "Galaxy (default)",
@@ -27,8 +28,8 @@ _NICE = {
     "monokai": "Monokai",
     "nord": "Nord",
     "solarized": "Solarized",
-    "crt_green": "CRT — green",
-    "crt_amber": "CRT — amber",
+    "crt_green": "CRT green",
+    "crt_amber": "CRT amber",
     "high_contrast": "High contrast",
     "light": "Light",
 }
@@ -46,8 +47,16 @@ class ThemeDialog(QDialog):
 
     def _build(self) -> None:
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("Click a theme to preview it live:", self))
+        # Under the high-contrast setting a choice is saved but not shown.
+        kept = startup_theme(self._win._settings) != self._original
+        hint = ("High contrast is on. Your choice is saved for when it is off."
+                if kept else "Each theme is previewed as you choose it.")
+        label = QLabel(hint, self)
+        label.setWordWrap(True)
+        layout.addWidget(label)
         self._list = QListWidget(self)
+        self._list.setAccessibleName("Theme")
+        self._list.setAccessibleDescription(hint)
         for name in self._names:
             self._list.addItem(_NICE.get(name, name))
             item = self._list.item(self._list.count() - 1)
@@ -60,7 +69,7 @@ class ThemeDialog(QDialog):
         layout.addWidget(self._list)
         row = QHBoxLayout()
         cancel = QPushButton("Cancel", self)
-        cancel.clicked.connect(self._cancel)
+        cancel.clicked.connect(self.reject)
         ok = QPushButton("OK", self)
         ok.setDefault(True)
         ok.clicked.connect(self.accept)
@@ -73,6 +82,8 @@ class ThemeDialog(QDialog):
         if 0 <= row < len(self._names):
             self._win.set_theme(self._names[row])
 
-    def _cancel(self) -> None:
-        self._win.set_theme(self._original)
-        self.reject()
+    def reject(self) -> None:
+        """Cancel, Escape or closing the dialog: back to the theme as it was."""
+        if self._win._settings.theme != self._original:
+            self._win.set_theme(self._original)
+        super().reject()
