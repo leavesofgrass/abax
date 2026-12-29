@@ -1,13 +1,15 @@
 """ODE solver dialog — integrate dy/dt = f(t, y) and write t, y columns.
 
-Compiles the scalar derivative expression in ``t`` and ``y`` against the same
-sandboxed math namespace used by the grapher (so ``^`` is power and only safe
-names are exposed), solves with :mod:`abax.core.science.ode`, and writes the time and
+Compiles the scalar derivative expression in ``t`` and ``y`` with the grapher's
+own check and names (so ``^`` is power, and anything but arithmetic on the safe
+names is refused), solves with :mod:`abax.core.science.ode`, and writes the time and
 solution columns back to the grid. (Coupled systems are available in the Python
 console via ``ode.solve`` with a vector field.)
 """
 
 from __future__ import annotations
+
+import logging
 
 from .._qtcompat import (
     QComboBox,
@@ -17,9 +19,12 @@ from .._qtcompat import (
     QMessageBox,
     QPushButton,
 )
-from ...core.graphing import _SAFE_NAMES
+from ..announce import RESULT
+from ...core.graphing import _SAFE_NAMES, checked_code
 from ...core.reference import parse_a1
 from ...core.science import ode, ode_implicit
+
+_log = logging.getLogger(__name__)
 
 _EXPLICIT = ("rk4", "rk45", "euler")
 _STIFF = ("backward_euler", "implicit_trapezoid", "bdf2")
@@ -28,15 +33,15 @@ _METHODS = list(_EXPLICIT) + list(_STIFF)
 
 def _compile2(expr: str):
     """Compile ``expr`` into ``f(t, y) -> float`` over the safe math namespace."""
-    code = compile(expr.replace("^", "**"), "<ode-expr>", "eval")
+    code = checked_code(expr, ("t", "y"))
     glb = {"__builtins__": {}}
 
     def f(t: float, y: float) -> float:
         ns = dict(_SAFE_NAMES)
         ns["t"], ns["y"] = t, y
-        return eval(code, glb, ns)  # noqa: S307 - sandboxed namespace
+        return eval(code, glb, ns)  # noqa: S307 - checked_code let it through
 
-    f(0.0, 0.0)  # probe so name/syntax errors surface now
+    f(0.0, 0.0)  # probe so a wrong call surfaces now
     return f
 
 
@@ -70,6 +75,13 @@ class ODEDialog(QDialog):
         form.addRow(btn)
 
     def _apply(self) -> None:
+        out = self._out.text().strip()
+        try:
+            r0, c0 = parse_a1(out)
+        except Exception:  # noqa: BLE001
+            _log.debug("ODE output cell %r", out, exc_info=True)
+            QMessageBox.warning(self, "ODE", f"Not a cell: {out}")
+            return
         try:
             f = _compile2(self._expr.text())
         except Exception as exc:  # noqa: BLE001
@@ -88,17 +100,11 @@ class ODEDialog(QDialog):
         except (ode.ODEError, ode_implicit.StiffODEError, ValueError) as exc:
             QMessageBox.warning(self, "ODE", str(exc))
             return
-        try:
-            r0, c0 = parse_a1(self._out.text())
-        except Exception:  # noqa: BLE001
-            r0, c0 = 0, 3
         sheet = self._win._doc.workbook.sheet
         for i, (t, yv) in enumerate(zip(ts, ys)):
             sheet.set_cell(r0 + i, c0, f"{t:.10g}")
             sheet.set_cell(r0 + i, c0 + 1, f"{yv[0]:.10g}")
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        self._win._set_status(
-            f"ODE {self._method.currentText()}: {len(ts)} points "
-            f"(t,y -> {self._out.text()})")
+        self._win._set_status(f"{len(ts)} points solved, at {out}, {method}", RESULT)
         self.accept()
