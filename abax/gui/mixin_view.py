@@ -5,13 +5,14 @@ from __future__ import annotations
 from .announce import ECHO, ERROR, PROGRESS, RESULT
 from .modes import Event
 from .theming import apply_theme, theme_for
+from ..settings import startup_theme
 
 
 class ViewMixin:
     def apply_current_theme(self) -> None:
         from ._qtcompat import QApplication
 
-        name = getattr(self._settings, "theme", "galaxy")
+        name = startup_theme(self._settings)
         theme = theme_for(name)
         app = QApplication.instance()
         if app is not None:
@@ -126,7 +127,10 @@ class ViewMixin:
         self.apply_current_theme()
         # In a dialog the theme is a list item, which the screen reader names.
         in_dialog = QApplication.activeModalWidget() is not None
-        self._set_status(f"theme: {name}", ECHO if in_dialog else RESULT)
+        shown = startup_theme(self._settings) == name
+        self._set_status(
+            f"theme: {name}" if shown else f"{name} saved, high contrast is on",
+            ECHO if in_dialog else RESULT)
 
     def set_vim_mode(self, on: bool) -> None:
         before = self._mode.mode
