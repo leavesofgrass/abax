@@ -111,6 +111,13 @@ class TestTopoSort:
         with pytest.raises(ValueError, match="dependency cycle"):
             topo_sort(dag)
 
+    def test_cycle_message_uses_words(self):
+        dag = {"A": ["B"], "B": ["A"]}
+        with pytest.raises(ValueError) as err:
+            topo_sort(dag)
+        assert "->" not in str(err.value)
+        assert ", then " in str(err.value)
+
 
 # ---------------------------------------------------------------------------
 # compute_cpm

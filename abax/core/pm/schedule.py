@@ -72,7 +72,7 @@ def topo_sort(dag: dict[str, list[str]]) -> list[str]:
     """
     cycles = find_cycles(dag)
     if cycles:
-        loop = " -> ".join(cycles[0])
+        loop = ", then ".join(cycles[0])
         raise ValueError(f"dependency cycle: {loop}")
 
     # dag[n] = list of predecessors of n, so in-degree = len(predecessors).
