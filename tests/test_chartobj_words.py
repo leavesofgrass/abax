@@ -139,6 +139,12 @@ def test_a_labels_range_keeps_step_past_a_blank_and_a_header():
             [("Jan", 3.0), ("Mar", 7.0), ("May", 9.0)]
 
 
+def test_a_blank_label_does_not_move_the_labels_after_it():
+    wb = _book([["Jan", 3], ["", 5], ["Mar", 7]])
+    data = _data(wb, _chart("bar", "B1:B3", labels="A1:A3"))
+    assert data["categories"] == ["Jan", "", "Mar"]
+
+
 def test_line_points_keep_their_place_past_a_blank():
     wb = _book([["x", "y"], [10, 1], [20, ""], [30, 3], ["", 4], [50, 5]])
     chart = _chart("line", "A1:B6", options={"first_col_x": True})
