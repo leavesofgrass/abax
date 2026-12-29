@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ._qtcompat import QFileDialog, QMessageBox
+from .announce import ERROR, PROGRESS, RESULT
 
 _OPEN_FILTER = (
     "Spreadsheets (*.csv *.tsv *.tab *.xlsx *.ods *.xml *.json *.abax *.md "
@@ -70,7 +71,7 @@ class DocumentIOMixin:
         self.refresh_table()
         self._restore_view_layout()
         self._update_title()
-        self._set_status(f"opened {doc.title}")
+        self._set_status(f"opened {doc.title}", RESULT)
 
     # --- view-layout persistence (column widths / row heights / freeze) ----
     #
@@ -180,7 +181,8 @@ class DocumentIOMixin:
             # Not only open/save any more: macros and Run-script share this
             # lifecycle (see `abax/gui/mixin_macros.py`), and they share the one
             # bridge, which drives one worker process and cannot be re-entered.
-            self._set_status("another background operation is already running")
+            self._set_status(
+                "Error: another background operation is already running", ERROR)
             return
         from ._qtcompat import QApplication, Qt, QThread
 
@@ -207,8 +209,26 @@ class DocumentIOMixin:
         thread.finished.connect(self._on_io_done)
         thread.start()
 
+    def _progress_reporter(self, msg: str):
+        """A function that takes the percentage done and reports each quarter once.
+
+        It stops at 75: the operation reports its own end, as a result, which
+        the announcer's progress limit cannot drop.
+        """
+        reported = 0
+
+        def report(percent: int) -> None:
+            nonlocal reported
+            quarter = min(int(percent) // 25, 3)
+            if quarter > reported:
+                reported = quarter
+                self._set_status(f"{25 * quarter} percent, {msg}", PROGRESS)
+
+        return report
+
     def _begin_progress(self, msg: str) -> None:
-        self._set_status(msg)
+        self._set_status(msg, PROGRESS)
+        self._report_progress = self._progress_reporter(msg)
         bar = getattr(self, "_progress", None)
         if bar is not None:
             bar.setValue(0)
@@ -218,6 +238,7 @@ class DocumentIOMixin:
         bar = getattr(self, "_progress", None)
         if bar is not None:
             bar.setValue(pct)
+        self._report_progress(pct)
 
     def _on_io_result(self, obj) -> None:
         cb = getattr(self, "_io_on_success", None)
@@ -226,6 +247,9 @@ class DocumentIOMixin:
 
     def _on_io_error(self, msg: str) -> None:
         QMessageBox.critical(self, "File operation failed", msg)
+        # Replace "opening ..." once the dialog closes, so it can be read again.
+        lines = msg.strip().splitlines() or ["file operation failed"]
+        self._set_status(f"Error: {lines[0]}", ERROR)
 
     def _on_io_done(self) -> None:
         from ._qtcompat import QApplication
@@ -284,7 +308,7 @@ class DocumentIOMixin:
         self._update_title()
         self._set_status(
             f"imported {len(prof.columns)} cols (delim {prof.delimiter!r}, "
-            f"~{prof.approx_rows:,} rows)")
+            f"~{prof.approx_rows:,} rows)", RESULT)
 
     def import_from_url(self, url: str | None = None) -> None:
         """Download a data file from a URL and open it.
@@ -329,7 +353,7 @@ class DocumentIOMixin:
         self.refresh_table()
         self._restore_view_layout()  # a URL may point at an .abax carrying layout
         self._update_title()
-        self._set_status(f"imported from URL into {doc.title}")
+        self._set_status(f"imported from URL into {doc.title}", RESULT)
 
     # --- Connected Data: web table / REST / database import ---------------
 
@@ -350,12 +374,12 @@ class DocumentIOMixin:
 
     def _grid_import_succeeded(self, grid, label: str) -> None:
         if not grid:
-            self._set_status(f"{label}: nothing to import")
+            self._set_status(f"{label}: nothing to import", RESULT)
             return
         self._doc = self._doc_from_grid(grid)
         self.refresh_table()
         self._update_title()
-        self._set_status(f"imported {len(grid)} row(s) from {label}")
+        self._set_status(f"imported {len(grid)} row(s) from {label}", RESULT)
 
     def import_web_table(self, url: str | None = None) -> None:
         """Fetch a web page and import its largest HTML ``<table>`` as a sheet."""
@@ -442,7 +466,7 @@ class DocumentIOMixin:
         from ._qtcompat import QInputDialog
 
         if not tables:
-            self._set_status("database: no tables found")
+            self._set_status("database: no tables found", RESULT)
             return
         table, ok = QInputDialog.getItem(
             self, "Import from database", "Table:", list(tables), 0, False)
@@ -494,7 +518,7 @@ class DocumentIOMixin:
         self._doc.dirty = False
         self._remember_recent(str(target))
         self._update_title()
-        self._set_status(f"saved {Path(target).name}")
+        self._set_status(f"saved {Path(target).name}", RESULT)
 
     def save_document_as(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Save spreadsheet", "", _SAVE_FILTER)
@@ -521,3 +545,4 @@ class DocumentIOMixin:
         wb = self._doc.workbook
         tab = f" [{wb.sheet.name}]" if len(wb.sheets) > 1 else ""
         self.setWindowTitle(f"{prefix}{flag}{name}{tab} — abax")
+        self._update_status_cluster()   # the title and "Saved" change together

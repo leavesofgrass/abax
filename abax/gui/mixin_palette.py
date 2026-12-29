@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .announce import RESULT
+
 
 class PaletteMixin:
     def _shortcut_actions(self) -> dict:
@@ -79,12 +81,12 @@ class PaletteMixin:
         url = "https://leavesofgrass.github.io/abax/"
         if QDesktopServices is not None and QUrl is not None:
             QDesktopServices.openUrl(QUrl(url))
-            self._set_status(f"opened documentation: {url}")
+            self._set_status(f"opened documentation: {url}", RESULT)
         else:  # stripped build without QtGui URL handling — fall back to the OS
             import webbrowser
 
             webbrowser.open(url)
-            self._set_status(f"opened documentation: {url}")
+            self._set_status(f"opened documentation: {url}", RESULT)
 
     def show_command_palette(self) -> None:
         from .command_palette import CommandPalette
@@ -118,6 +120,7 @@ class PaletteMixin:
             "Save As...": self.save_document_as,
             "Choose theme...": self.choose_theme,
             "Preferences...": self.show_preferences,
+            "Read status": self.read_status,
             "Toggle vim mode": self.toggle_vim_mode,
             "Recalculate": self._recalculate,
             "Recalculate sheet": self._recalculate_sheet,

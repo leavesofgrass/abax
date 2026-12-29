@@ -279,7 +279,10 @@ def test_visual_extends_the_selection_and_escape_drops_it(rig):
     assert rig.selected() == (1, 2, 2, 4)      # arrows extend too
     rig.escape()
     assert rig.selected() == (1, 4, 1, 4)
-    assert rig.words() == ["Normal mode", "Visual mode", "Normal mode"]
+    assert rig.words() == [
+        "Normal mode", "Visual mode",
+        "C3 to C4, 2 cells", "C3 to D4, 4 cells", "C3 to D3, 2 cells",
+        "C2 to D3, 4 cells", "C2 to E3, 6 cells", "Normal mode"]
 
 
 def test_v_toggles_visual(rig):

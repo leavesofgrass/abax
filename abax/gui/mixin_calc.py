@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .announce import ERROR, RESULT
 from ..core.reference import to_a1
 
 
@@ -59,7 +60,8 @@ class CalcMixin:
             return
         if panel._kind != "hp":
             self._set_status(
-                "program memory is for the HP (RPN) models — pick 12C / 15C / 16C")
+                "Error: program memory is for the HP (RPN) models — pick 12C / 15C / 16C",
+                ERROR)
             return
         panel.toggle_program_panel(True)
 
@@ -71,11 +73,11 @@ class CalcMixin:
         """Write the calculator's current value into every selected cell (undoable)."""
         panel = self._calc_panel()
         if panel is None:
-            self._set_status("calculator isn't open — press Ctrl+K")
+            self._set_status("Error: calculator isn't open — press Ctrl+K", ERROR)
             return
         text = panel.current_text()
         if text is None:
-            self._set_status("the calculator has no numeric value")
+            self._set_status("Error: the calculator has no numeric value", ERROR)
             return
 
         r1, c1, r2, c2 = self._selected_bounds()
@@ -96,7 +98,7 @@ class CalcMixin:
         self._table.scrollTo(self._model.index(r1, c1))
         count = (r2 - r1 + 1) * (c2 - c1 + 1)
         self._set_status(f"wrote {text} to {to_a1(r1, c1)}"
-                         + (f" +{count - 1} more cell(s)" if count > 1 else ""))
+                         + (f" +{count - 1} more cell(s)" if count > 1 else ""), RESULT)
 
     def cell_to_calc(self) -> None:
         """Load the active cell's numeric value into the calculator."""
@@ -111,10 +113,10 @@ class CalcMixin:
         except (TypeError, ValueError):
             v = None
         if v is None:
-            self._set_status("the active cell isn't a number")
+            self._set_status("Error: the active cell isn't a number", ERROR)
             return
         panel.load_value(v)
-        self._set_status(f"loaded {item.text()} into the calculator")
+        self._set_status(f"loaded {item.text()} into the calculator", RESULT)
 
     def set_faceplate_folder(self) -> None:
         from ._qtcompat import QFileDialog
@@ -140,10 +142,11 @@ class CalcMixin:
         model = getattr(panel, "_key", "16c") if panel is not None else "16c"
         hit = find_assets_dir(chosen, model)
         if hit is not None:
-            self._set_status(f"faceplate folder: {chosen} — found {model} art at {hit}")
+            self._set_status(
+                f"faceplate folder: {chosen} — found {model} art at {hit}", RESULT)
         else:
             self._set_status(
                 f"faceplate folder set, but no {model} artwork found under {chosen} "
-                f"(expected <folder>/.../{model}/background.png + a .kml)")
+                f"(expected <folder>/.../{model}/background.png + a .kml)", RESULT)
 
     show_faceplate = toggle_calculator

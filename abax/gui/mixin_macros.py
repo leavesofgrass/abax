@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import os
 
+from .announce import ERROR, RESULT
 from ..core.reference import to_a1
 
 
@@ -59,14 +60,22 @@ class MacroMixin:
             reason = resp.get("stderr") or "the worker process exited"
             QMessageBox.critical(self, what, f"{what} crashed the worker process "
                                  f"(the GUI is unaffected).\n{reason}")
+            self._exec_failed(what, reason)
             return False
         if resp.get("error"):
             QMessageBox.critical(self, what, resp["error"])
+            self._exec_failed(what, resp["error"])
             return False
         self._doc.workbook.load_envelope(resp["envelope"])
         self._doc.mark_dirty()
         self.refresh_table()
         return True
+
+    def _exec_failed(self, what: str, detail: str) -> None:
+        """Replace "running ..." once the dialog closes, so the failure can be
+        read again. A traceback names its cause on the last line."""
+        lines = detail.strip().splitlines() or ["failed"]
+        self._set_status(f"Error: {what}: {lines[-1].strip()}", ERROR)
 
     def _run_macro(self, name: str) -> None:
         registry = self._macro_registry
@@ -97,21 +106,24 @@ class MacroMixin:
         if not self._apply_exec_response(resp, "Macro"):
             return
         out = (resp.get("output") or "").strip().splitlines()
-        self._set_status(f"ran macro {name}" + (f" — {out[-1]}" if out else ""))
+        self._set_status(f"ran macro {name}" + (f" — {out[-1]}" if out else ""),
+                         RESULT)
 
     def _toggle_recording(self) -> None:
         on = self._recorder.toggle()
         self._update_title()
         self._set_status(
-            "* recording — edit cells, then Save recorded macro"
+            "recording — edit cells, then Save recorded macro"
             if on
-            else f"stopped — recorded {self._recorder.count} action(s)"
+            else f"stopped — recorded {self._recorder.count} action(s)",
+            RESULT,
         )
 
     def _start_relative_recording(self) -> None:
         self._recorder.start(relative=True)
         self._update_title()
-        self._set_status("* recording (relative) — replays relative to the active cell")
+        self._set_status("recording (relative) — replays relative to the active cell",
+                         RESULT)
 
     def load_macros(self) -> None:
         """Load a macro/UDF .py file into the registry so it's immediately runnable."""
@@ -133,7 +145,7 @@ class MacroMixin:
         rebuild = getattr(self, "_rebuild_macros_menu", None)
         if rebuild is not None:
             rebuild()
-        self._set_status(f"loaded macros from {path}")
+        self._set_status(f"loaded macros from {path}", RESULT)
 
     def run_script(self) -> None:
         """Run a Python script against the workbook, in the isolated worker.
@@ -171,13 +183,13 @@ class MacroMixin:
         """Apply a finished script run. Back on the GUI thread (queued signal)."""
         if not self._apply_exec_response(resp, "Run script"):
             return
-        self._set_status(f"ran script {path}")
+        self._set_status(f"ran script {path}", RESULT)
 
     def _save_recording(self) -> None:
         from ._qtcompat import QFileDialog
 
         if self._recorder.count == 0:
-            self._set_status("nothing recorded yet")
+            self._set_status("nothing recorded yet", RESULT)
             return
         path, _ = QFileDialog.getSaveFileName(
             self, "Save recorded macro", "", "Python macro (*.py)"
@@ -192,14 +204,14 @@ class MacroMixin:
             rebuild = getattr(self, "_rebuild_macros_menu", None)
             if rebuild is not None:
                 rebuild()
-        self._set_status(f"saved macro {saved}")
+        self._set_status(f"saved macro {saved}", RESULT)
 
     def _replay_recording(self) -> None:
         if self._recorder.count == 0:
-            self._set_status("nothing recorded to replay")
+            self._set_status("nothing recorded to replay", RESULT)
             return
         self._recorder.replay(self._doc.workbook, at=self._current_cell())
         self._doc.mark_dirty()
         self.refresh_table()
         where = f" at {to_a1(*self._current_cell())}" if self._recorder.relative else ""
-        self._set_status(f"replayed {self._recorder.count} action(s){where}")
+        self._set_status(f"replayed {self._recorder.count} action(s){where}", RESULT)

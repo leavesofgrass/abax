@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from .announce import ERROR, RESULT, Kind
+
+_RECALC_DIALOG_CELLS = 20_000   # from this many cells, recalculating shows progress
+
 
 class ToolsMixin:
     def _current_cell(self) -> tuple[int, int]:
@@ -10,6 +14,16 @@ class ToolsMixin:
         return row, col
 
     def _recalculate(self) -> None:
+        report = self._progress_reporter("recalculating...")
+        message, kind = self._run_recalculation(report)
+        self._set_status(message, kind)
+
+    def _run_recalculation(self, report=lambda percent: None) -> tuple[str, Kind]:
+        """Recalculate and redraw; returns what to tell the user, and its kind.
+
+        ``report`` is called with the percentage done. The live-data timer
+        leaves it out, so a sheet that updates by itself does not talk.
+        """
         wb = self._doc.workbook
         if getattr(self._settings, "calc_iterative", False):
             # Iterative mode: resolve circular references by capped fixed-point.
@@ -18,35 +32,39 @@ class ToolsMixin:
             wb.calc_max_change = float(getattr(self._settings, "calc_max_change", 0.001))
             iters, converged = wb.recalculate_iterative()
             self.refresh_table()
-            self._set_status(
-                f"iterative recalc: {iters} pass(es), "
-                + ("converged" if converged else "did NOT converge (hit the cap)"))
-            return
+            text = f"iterative recalc: {iters} pass(es), "
+            if converged:
+                return text + "converged", RESULT
+            return f"Error: {text}did NOT converge (hit the cap)", ERROR
         # Large sheets: a cancellable progress dialog (F9 can be aborted). The
         # cancellation is cooperative — QProgressDialog pumps its own events on
         # setValue(), so the Cancel button registers between chunks (no threads).
         total = sum(len(s._cells) for s in wb.sheets)
-        if total >= 20000:
+        if total >= _RECALC_DIALOG_CELLS:
             from ._qtcompat import QProgressDialog, Qt
 
             dlg = QProgressDialog("Recalculating…", "Cancel", 0, total, self)
             dlg.setWindowModality(Qt.WindowModality.WindowModal)
             dlg.setMinimumDuration(0)
-            completed = wb.recalculate(
-                should_cancel=dlg.wasCanceled,
-                progress=lambda done, tot: dlg.setValue(done))
+
+            def on_progress(done: int, tot: int) -> None:
+                dlg.setValue(done)
+                report(100 * done // max(1, tot))
+
+            completed = wb.recalculate(should_cancel=dlg.wasCanceled, progress=on_progress)
             dlg.close()
             self.refresh_table()
-            self._set_status("recalculated" if completed else "recalc cancelled (sheet stays dirty)")
-            return
+            if not completed:
+                return "recalc cancelled (sheet stays dirty)", RESULT
+            return "recalculated", RESULT
         wb.recalculate()
         self.refresh_table()
-        self._set_status("recalculated")
+        return "recalculated", RESULT
 
     def _recalculate_sheet(self) -> None:
         self._doc.workbook.sheet.recalculate()
         self.refresh_table()
-        self._set_status("recalculated sheet")
+        self._set_status("recalculated sheet", RESULT)
 
     def _toggle_calc_mode(self) -> None:
         wb = self._doc.workbook
@@ -54,9 +72,9 @@ class ToolsMixin:
         wb.set_calc_mode(new)
         self.refresh_table()  # switching to auto flushes deferred edits
         if new == "manual":
-            self._set_status("calculation: MANUAL — press F9 to recalculate")
+            self._set_status("calculation: MANUAL — press F9 to recalculate", RESULT)
         else:
-            self._set_status("calculation: automatic")
+            self._set_status("calculation: automatic", RESULT)
 
     def show_find_replace(self) -> None:
         from .dialogs.find_dialog import FindReplaceDialog
@@ -76,7 +94,7 @@ class ToolsMixin:
         self._doc.workbook.sheet.cond_rules.clear()
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status("cleared conditional formats")
+        self._set_status("cleared conditional formats", RESULT)
 
     def show_formula_browser(self) -> None:
         from .dialogs.formula_browser import FormulaBrowser
@@ -97,7 +115,7 @@ class ToolsMixin:
                    mode="absolute", on_set=self._record)
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status("pasted from clipboard history")
+        self._set_status("pasted from clipboard history", RESULT)
 
     def _clipboard_actions(self) -> dict:
         """``{label: paste-callable}`` over the clipboard history, newest/pinned
@@ -119,7 +137,7 @@ class ToolsMixin:
 
         actions = self._clipboard_actions()
         if not actions:
-            self._set_status("clipboard history is empty")
+            self._set_status("clipboard history is empty", RESULT)
             return
         dlg = CommandPalette(self, actions, placeholder="Filter clipboard history...")
         dlg.setWindowTitle("Clipboard history")
@@ -173,7 +191,7 @@ class ToolsMixin:
                 qv = float(q) if isinstance(q, (int, float)) and not isinstance(q, bool) else 0.0
                 samples.append(complex(float(i), qv))
         if not samples:
-            self._set_status("select I (and Q) columns of numbers")
+            self._set_status("select I (and Q) columns of numbers", RESULT)
             return
         from ..core.science.svgaccess import make_accessible
 
@@ -189,7 +207,7 @@ class ToolsMixin:
             return
         Path(path).write_text(svg, encoding="utf-8")
         self._set_status(f"{len(samples)} symbols, {iq.power_dbfs(samples):.1f} dBFS "
-                         f"-> {Path(path).name}")
+                         f"-> {Path(path).name}", RESULT)
 
     def export_smith_svg(self) -> None:
         """Prompt for a load Z and Z0, then export a Smith chart as a standalone SVG."""
@@ -210,7 +228,8 @@ class ToolsMixin:
             zl = complex(zt.replace(" ", "").replace("i", "j"))
             z0 = float(z0t)
         except (ValueError, TypeError):
-            self._set_status("enter Z as R+jX (e.g. 75+25j) and a numeric Z0")
+            self._set_status(
+                "Error: enter Z as R+jX (e.g. 75+25j) and a numeric Z0", ERROR)
             return
         svg = smithsvg.smith_svg([zl], z0=z0, show_vswr=True,
                                  title=f"Z = {zl.real:g}{zl.imag:+g}j on {z0:g}Ω")
@@ -220,7 +239,7 @@ class ToolsMixin:
             return
         Path(path).write_text(svg, encoding="utf-8")
         vswr = rf.vswr_from_gamma(abs(rf.reflection_coefficient(zl, z0)))
-        self._set_status(f"VSWR {vswr:.2f}:1 -> {Path(path).name}")
+        self._set_status(f"VSWR {vswr:.2f}:1 -> {Path(path).name}", RESULT)
 
     def compare_workbook(self) -> None:
         """Diff the current workbook against another file into a new 'Diff' sheet."""
@@ -254,7 +273,7 @@ class ToolsMixin:
         wb.active = len(wb.sheets) - 1
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status("compared: " + wbdiff.summary(diff))
+        self._set_status("compared: " + wbdiff.summary(diff), RESULT)
 
     def export_html_report(self) -> None:
         from pathlib import Path
@@ -268,7 +287,7 @@ class ToolsMixin:
             return
         Path(path).write_text(html_report.workbook_to_html(self._doc.workbook),
                               encoding="utf-8")
-        self._set_status(f"saved HTML report: {Path(path).name}")
+        self._set_status(f"saved HTML report: {Path(path).name}", RESULT)
 
     def _print_workbook(self) -> None:
         from .print_export import print_document
@@ -295,7 +314,7 @@ class ToolsMixin:
 
         stats = profile.profile_sheet(self._doc.workbook.sheet)
         if not stats:
-            self._set_status("nothing to profile")
+            self._set_status("nothing to profile", RESULT)
             return
         wb = self._doc.workbook
         rep = wb.add_sheet(self._unique_sheet_name("Profile"))
@@ -312,7 +331,7 @@ class ToolsMixin:
         wb.active = len(wb.sheets) - 1
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status(f"profiled {len(stats)} column(s)")
+        self._set_status(f"profiled {len(stats)} column(s)", RESULT)
 
     def export_chart_svg(self) -> None:
         """Export the selected numeric range as an SVG chart (scatter if 2 columns)."""
@@ -331,7 +350,7 @@ class ToolsMixin:
             if vals:
                 cols.append(vals)
         if not cols:
-            self._set_status("select some numeric cells to chart")
+            self._set_status("select some numeric cells to chart", RESULT)
             return
         if len(cols) >= 2:
             n = min(len(cols[0]), len(cols[1]))
@@ -343,7 +362,7 @@ class ToolsMixin:
         if not path:
             return
         Path(path).write_text(svg, encoding="utf-8")
-        self._set_status(f"saved chart: {Path(path).name}")
+        self._set_status(f"saved chart: {Path(path).name}", RESULT)
 
     def install_optional_features(self) -> None:
         """Open the optional-feature chooser (Thin / All / custom)."""
@@ -478,7 +497,7 @@ class ToolsMixin:
             f"Segments: {res['n_segments']}\n"
             f"Feed impedance: {z.real:.2f} {'+' if z.imag >= 0 else '-'} "
             f"j{abs(z.imag):.2f} Ω")
-        self._set_status(f"PyNEC: Zin = {z.real:.1f}{z.imag:+.1f}j ohms")
+        self._set_status(f"PyNEC: Zin = {z.real:.1f}{z.imag:+.1f}j ohms", RESULT)
 
     def show_signal_tool(self) -> None:
         from .dialogs.signal_dialog import SignalDialog
@@ -550,7 +569,8 @@ class ToolsMixin:
             QMessageBox.warning(self, "Format as Table", str(exc))
             return
         self._doc.mark_dirty()
-        self._set_status(f"table {name.strip()}: use ={name.strip()}[{headers[0]}] in formulas")
+        self._set_status(
+            f"table {name.strip()}: use ={name.strip()}[{headers[0]}] in formulas", RESULT)
 
     def show_pivot_sidebar(self) -> None:
         """Toggle the drag-drop PivotTable Fields dock (create once, reuse)."""
@@ -641,7 +661,7 @@ class ToolsMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         self._refresh_undo_history()
-        self._set_status(f"inserted {chart.kind} chart {chart.id} ({chart.source})")
+        self._set_status(f"inserted {chart.kind} chart {chart.id} ({chart.source})", RESULT)
 
     def edit_embedded_chart(self, chart) -> None:
         """Reopen the chart dialog against ``chart`` and apply (one undo step)."""
@@ -662,7 +682,7 @@ class ToolsMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         self._refresh_undo_history()
-        self._set_status(f"edited chart {chart.id}")
+        self._set_status(f"edited chart {chart.id}", RESULT)
 
     def delete_embedded_chart(self, chart) -> None:
         """Remove ``chart`` from the active sheet (one undo step)."""
@@ -674,7 +694,7 @@ class ToolsMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         self._refresh_undo_history()
-        self._set_status(f"deleted chart {chart.id}")
+        self._set_status(f"deleted chart {chart.id}", RESULT)
 
     def _refresh_chart_overlays(self) -> None:
         """(Re)build and re-render the floating chart overlays (refresh_table hook).
@@ -733,7 +753,7 @@ class ToolsMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         self._refresh_undo_history()
-        self._set_status(f"number format: {spec}")
+        self._set_status(f"number format: {spec}", RESULT)
 
     def _fill_series_selection(self) -> None:
         from ..core.fill import fill_series
@@ -741,7 +761,7 @@ class ToolsMixin:
         fill_series(self._doc.workbook.sheet, self._selected_bounds(), on_set=self._record)
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status("filled series")
+        self._set_status("filled series", RESULT)
 
     def _sort_selection(self, descending: bool) -> None:
         from ..core.fill import sort_region
@@ -752,7 +772,7 @@ class ToolsMixin:
         )
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status("sorted " + ("descending" if descending else "ascending"))
+        self._set_status("sorted " + ("descending" if descending else "ascending"), RESULT)
 
     def _copy_as_markdown(self) -> None:
         from ._qtcompat import QApplication
@@ -772,4 +792,4 @@ class ToolsMixin:
             cb.setText(md)
         if getattr(self, "_clipboard", None) is not None:
             self._clipboard.add(md, label="Markdown table")
-        self._set_status("copied selection as Markdown")
+        self._set_status("copied selection as Markdown", RESULT)

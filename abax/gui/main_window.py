@@ -8,6 +8,7 @@ mandatory keybindings, and a 30s autosave timer.
 from __future__ import annotations
 
 from ._qtcompat import (
+    ANNOUNCE_SUPPORTED,
     QAction,
     QEvent,
     QKeySequence,
@@ -22,7 +23,7 @@ from ._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
-from .announce import ECHO, Kind, announcer_for
+from .announce import ECHO, ERROR, RESULT, Kind, announcer_for
 from .mixin_document import DocumentMixin
 from .mixin_io import DocumentIOMixin
 from .mixin_navigation import NavigationMixin
@@ -30,6 +31,8 @@ from .mixin_pm import PMMixin
 from .mixin_settings import SettingsMixin
 from .modes import Mode, start_state
 from ..core.reference import to_a1
+
+READ_STATUS_KEY = "Ctrl+Shift+R"
 
 
 def _as_number(val) -> float | None:
@@ -64,7 +67,8 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._mode = start_state(
             bool(getattr(self._settings, "vim_mode", True)),
             getattr(self._settings, "vim_start_mode", "insert"))
-        self._start_mode_announced = False
+        self._start_announced = False
+        self._built = False   # until it is, status messages are only shown
         # Pin the icon tint to the theme fg up front so menus/toolbar build with
         # theme-correct glyphs (not the OS palette); apply_current_theme re-tints.
         from . import icons as _icons
@@ -104,14 +108,29 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._start_live_data()
         self._update_status_cluster()
         self._restore_window_state()
-        if getattr(self.user_config, "errors", None):
-            self.statusBar().showMessage(
-                "init.py: " + self.user_config.errors[0].splitlines()[0][:120], 8000)
-        else:
-            self.statusBar().showMessage(
-                "Ctrl+Shift+P: all commands   ·   F1: shortcuts   ·   Ctrl+K: calculator")
+        if not self._report_start_problem():
+            self._set_status(
+                "Ctrl+Shift+P: all commands   ·   F1: shortcuts   ·   Ctrl+K: calculator",
+                ECHO)
+        self._built = True
         # The calculator is NOT auto-opened on launch — open it on demand (Ctrl+K).
         # Its model/style are still remembered for when it is opened.
+
+    def _report_start_problem(self) -> bool:
+        """Report what went wrong at startup; False when nothing did.
+
+        Called when the window is built, to show it, and again when the window
+        first becomes active, to speak it.
+        """
+        no_speech = "" if ANNOUNCE_SUPPORTED else "Announcements need PySide6"
+        errors = getattr(self.user_config, "errors", None)
+        if errors:
+            text = f"Error: init.py: {errors[0].splitlines()[0][:120]}"
+            self._set_status(f"{text}. {no_speech}" if no_speech else text, ERROR,
+                             timeout_ms=8000)
+        elif no_speech:
+            self._set_status(no_speech, RESULT)
+        return bool(errors or no_speech)
 
     # --- construction -----------------------------------------------------
 
@@ -222,6 +241,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self.setStatusBar(QStatusBar(self))
         # Compact progress bar in the status bar, shown only during async I/O.
         self._progress = QProgressBar(self)
+        self._progress.setAccessibleName("Progress")
         self._progress.setRange(0, 100)
         self._progress.setMaximumWidth(160)
         self._progress.setTextVisible(False)
@@ -274,7 +294,9 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
             wb.active = idx
             self.refresh_table()
             self._update_title()
-            self._set_status(f"sheet: {wb.sheet.name}")
+            # On the tabs themselves, the screen reader names the new one.
+            self._set_status(f"sheet: {wb.sheet.name}",
+                             ECHO if self._tabs.hasFocus() else RESULT)
 
     def _sheet_tab_menu(self, pos) -> None:
         """Right-click a sheet tab -> add / rename / duplicate / delete."""
@@ -606,6 +628,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._act(m_help, "&Keyboard shortcuts", self.show_shortcuts, "F1")
         self._reg_icon(self._act(m_help, "&Command palette — all commands...",
                                  self.show_command_palette), "palette")
+        self._act(m_help, "&Read status", self.read_status, READ_STATUS_KEY)
         m_help.addSeparator()
         self._act(m_help, "&Documentation (online)...", self.open_docs_website)
         m_help.addSeparator()
@@ -749,7 +772,9 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
                 or ext != getattr(self, "_extern_generation", 0)):
             self._live_generation = live
             self._extern_generation = ext
-            self._recalculate()
+            # Shown but not spoken: this can happen every second.
+            message, _kind = self._run_recalculation()
+            self._set_status(message, ECHO)
 
     def _toggle_live_data(self, checked: bool) -> None:
         """Consent toggle for network live data (Tools menu)."""
@@ -771,8 +796,9 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
                 return
         self._settings.live_data_enabled = bool(checked)
         HUB.set_enabled(bool(checked))
-        self.statusBar().showMessage(
-            "Live data enabled" if checked else "Live data disabled", 4000)
+        self._set_status(
+            "Live data enabled" if checked else "Live data disabled", RESULT,
+            timeout_ms=4000)
 
     def _toggle_external_refs(self, checked: bool) -> None:
         """Consent toggle for closed-workbook external references (Tools menu)."""
@@ -794,8 +820,9 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._settings.external_refs_enabled = bool(checked)
         self._sync_external_base_dir()
         EXT.set_enabled(bool(checked))
-        self.statusBar().showMessage(
-            "External references enabled" if checked else "External references disabled", 4000)
+        self._set_status(
+            "External references enabled" if checked else "External references disabled",
+            RESULT, timeout_ms=4000)
 
     # --- window state + status cluster -----------------------------------
 
@@ -804,13 +831,15 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         if getattr(self, "_sb_vim", None) is None:
             return
         vim = getattr(self._settings, "vim_mode", True)
-        mode = self._mode.label + (", vim on" if vim else "")
-        self._sb_vim.setText(mode)
-        # Qt speaks a label's accessible name in place of its text, so the value
-        # has to be the description.
-        self._sb_vim.setAccessibleDescription(mode)
-        self._sb_theme.setText(getattr(self._settings, "theme", ""))
-        self._sb_dirty.setText("* unsaved" if getattr(self._doc, "dirty", False) else "o saved")
+        for label, text in (
+            (self._sb_vim, self._mode.label + (", vim on" if vim else "")),
+            (self._sb_theme, getattr(self._settings, "theme", "")),
+            (self._sb_dirty, "Unsaved" if getattr(self._doc, "dirty", False) else "Saved"),
+        ):
+            label.setText(text)
+            # Qt speaks a label's accessible name in place of its text, so the
+            # value has to be the description.
+            label.setAccessibleDescription(text)
 
     def _save_window_state(self) -> None:
         """Persist window geometry, the active sheet, and the cursor cell."""
@@ -928,10 +957,10 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         total = sum((r.bottomRow() - r.topRow() + 1) * (r.rightColumn() - r.leftColumn() + 1)
                     for r in ranges)
         if total <= 1:
-            self._set_status(to_a1(row, col))
+            self._set_status(to_a1(row, col), ECHO)
             return
         if total > 200_000:  # avoid scanning a full-column/select-all on every change
-            self._set_status(f"{to_a1(row, col)}  ({total:,} cells selected)")
+            self._set_status(f"{to_a1(row, col)}  ({total:,} cells selected)", ECHO)
             return
         sheet = self._doc.workbook.sheet
         seen: set[tuple[int, int]] = set()
@@ -954,9 +983,10 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
             total_sum = sum(nums)
             self._set_status(
                 f"Sum {_fmt_num(total_sum)}   Avg {_fmt_num(total_sum / len(nums))}   "
-                f"Min {_fmt_num(min(nums))}   Max {_fmt_num(max(nums))}   Count {nonblank}")
+                f"Min {_fmt_num(min(nums))}   Max {_fmt_num(max(nums))}   Count {nonblank}",
+                ECHO)
         else:
-            self._set_status(f"Count {nonblank}")
+            self._set_status(f"Count {nonblank}", ECHO)
 
     def _update_formula_refs(self) -> None:
         """Live coloured boxes around the ranges the formula bar references.
@@ -1139,11 +1169,26 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         else:
             self._frozen.freeze_at_cursor()
             msg = "froze panes at cursor"
-        self._set_status(msg)
+        self._set_status(msg, RESULT)
 
-    def _set_status(self, msg: str, kind: Kind = ECHO) -> None:
-        """Show ``msg`` in the status bar; ``kind`` says whether it is spoken."""
-        announcer_for(self).say(msg, kind)
+    def _set_status(self, msg: str, kind: Kind = ECHO, *, timeout_ms: int = 0) -> None:
+        """Show ``msg`` in the status bar; ``kind`` says whether it is spoken.
+
+        While the window is being built nothing is spoken: no screen reader is
+        listening to it yet.
+        """
+        announcer_for(self).say(msg, kind if self._built else ECHO, timeout_ms=timeout_ms)
+
+    def read_status(self) -> None:
+        """Speak, and show again, the last error or result.
+
+        The cursor's own echo replaces the status bar at every move, so it is
+        read only when nothing else has been reported.
+        """
+        announcer = announcer_for(self)
+        text = announcer.last_notice or announcer.last_message
+        self._set_status(text, ECHO)
+        announcer.read_status(text)
 
     def _update_arg_hint(self, *_) -> None:
         """Floating tooltip showing the signature + current argument, also spoken."""
@@ -1163,13 +1208,14 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
 
     def changeEvent(self, event) -> None:  # noqa: N802 (Qt override)
         super().changeEvent(event)
-        # A window that starts in Normal says so, once, when it first becomes
-        # active: before that a screen reader is not listening to it.
+        # A window that starts in Normal, or with a problem, says so, once, when
+        # it first becomes active: before that a screen reader is not listening.
         if (event.type() == QEvent.Type.ActivationChange and self.isActiveWindow()
-                and not self._start_mode_announced):
-            self._start_mode_announced = True
+                and not self._start_announced):
+            self._start_announced = True
             if self._mode.mode is Mode.NORMAL:
                 self.announce_mode()
+            self._report_start_problem()
 
     def keyPressEvent(self, event) -> None:
         # Keys the focused widget did not use. The grid keeps Escape for itself,

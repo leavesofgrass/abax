@@ -12,8 +12,9 @@ the selection. The arrow keys and the mouse work in every mode.
 from __future__ import annotations
 
 from ._qtcompat import Qt
-from .announce import MODE, announcer_for
+from .announce import MODE, RESULT, announcer_for
 from .modes import Event, Mode, State, transition
+from ..core.reference import to_a1
 
 _STEPS = {"j": (1, 0), "k": (-1, 0), "h": (0, -1), "l": (0, 1)}
 
@@ -38,17 +39,31 @@ class NavigationMixin:
             self._update_status_cluster()
 
     def announce_mode(self) -> None:
-        """Speak the mode, and show it in its label, not over the status message."""
+        """Speak the mode, and show it in its label, not over the status message.
+
+        It is not remembered, so an error can still be read after Escape.
+        """
         announcer_for(self).say(
             self._mode.announcement, MODE,
-            show=lambda _text: self._update_status_cluster())
+            show=lambda _text: self._update_status_cluster(), remember=False)
 
     def move_to(self, row: int, col: int) -> None:
         """Put the cursor on a cell; in Visual the selection stretches to it."""
-        if self._mode.mode is Mode.VISUAL:
-            self._table.extend_selection_to(row, col)
-        else:
+        if self._mode.mode is not Mode.VISUAL:
             self._table.setCurrentCell(row, col)
+            return
+        before = self._table._selection_bounds()
+        self._table.extend_selection_to(row, col)
+        after = self._table._selection_bounds()
+        if after is not None and after != before:
+            self._announce_range(*after)
+
+    def _announce_range(self, top: int, left: int, bottom: int, right: int) -> None:
+        """Speak the selected range. The status bar keeps its sum and count."""
+        first, last = to_a1(top, left), to_a1(bottom, right)
+        cells = (bottom - top + 1) * (right - left + 1)
+        text = f"{first}, 1 cell" if cells == 1 else f"{first} to {last}, {cells:,} cells"
+        announcer_for(self).say(text, RESULT, show=lambda _text: None, remember=False)
 
     def move_selection(self, dr: int, dc: int) -> None:
         """Step the cursor; a merged region counts as one cell, in any mode."""

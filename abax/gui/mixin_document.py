@@ -11,6 +11,7 @@ exposes the shared attributes set up in ``MainWindow._setup_ui`` (``_doc``,
 from __future__ import annotations
 
 from ._qtcompat import QMessageBox, QTableWidgetSelectionRange
+from .announce import ERROR, RESULT
 from ..core.reference import index_to_col, to_a1
 
 
@@ -113,7 +114,7 @@ class DocumentMixin:
         """
         r1, c1, r2, c2 = self._selected_bounds()
         if r1 == r2 and c1 == c2:
-            self._set_status("select two or more cells to merge")
+            self._set_status("select two or more cells to merge", RESULT)
             return
         self._doc.checkpoint("merge cells")
         self._doc.workbook.sheet.merge_cells(r1, c1, r2, c2)
@@ -121,7 +122,7 @@ class DocumentMixin:
         self.refresh_table()
         self._refresh_undo_history()
         self._table.setCurrentCell(r1, c1)  # land the cursor on the anchor
-        self._set_status(f"merged {to_a1(r1, c1)}:{to_a1(r2, c2)}")
+        self._set_status(f"merged {to_a1(r1, c1)}:{to_a1(r2, c2)}", RESULT)
 
     def unmerge_selection(self) -> None:
         """Unmerge every merge region touched by the selection (one checkpoint)."""
@@ -135,7 +136,7 @@ class DocumentMixin:
                 if region is not None and region not in regions:
                     regions.append(region)
         if not regions:
-            self._set_status("no merged cells in the selection")
+            self._set_status("no merged cells in the selection", RESULT)
             return
         self._doc.checkpoint("unmerge cells")
         for mr1, mc1, _mr2, _mc2 in regions:
@@ -143,7 +144,7 @@ class DocumentMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         self._refresh_undo_history()
-        self._set_status(f"unmerged {len(regions)} region(s)")
+        self._set_status(f"unmerged {len(regions)} region(s)", RESULT)
 
     # --- cell borders ----------------------------------------------------
 
@@ -165,7 +166,7 @@ class DocumentMixin:
         nothing was chosen — so an accidental OK doesn't wipe existing borders.
         """
         if not edges and not clear:
-            self._set_status("no border edges selected")
+            self._set_status("no border edges selected", RESULT)
             return
         cells = self._selection_cells()
         sheet = self._doc.workbook.sheet
@@ -183,7 +184,7 @@ class DocumentMixin:
         self.refresh_table()
         self._refresh_undo_history()
         verb = "cleared" if clear else "set"
-        self._set_status(f"{verb} borders on {len(cells)} cell(s)")
+        self._set_status(f"{verb} borders on {len(cells)} cell(s)", RESULT)
 
     # --- speak-on-move (accessibility) -----------------------------------
 
@@ -263,14 +264,14 @@ class DocumentMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         self._refresh_undo_history()
-        self._set_status("sorted")
+        self._set_status("sorted", RESULT)
 
     def apply_filter(self, bounds, predicates) -> None:
         shown = self._run_filter(bounds, predicates)
         if shown is None:
             return
         self._active_filter = (bounds, predicates)   # remember so it survives refresh
-        self._set_status(f"filter: {shown} rows shown")
+        self._set_status(f"filter: {shown} rows shown", RESULT)
 
     def _run_filter(self, bounds, predicates) -> "int | None":
         from ..core import sortfilter
@@ -298,7 +299,7 @@ class DocumentMixin:
         self._active_filter = None
         for r in range(self._table.rowCount()):
             self._table.setRowHidden(r, False)
-        self._set_status("filter cleared")
+        self._set_status("filter cleared", RESULT)
 
     def show_goto(self) -> None:
         from ._qtcompat import QInputDialog
@@ -310,7 +311,7 @@ class DocumentMixin:
         try:
             target = parse_target(text)
         except NavError:
-            self._set_status(f"can't parse target: {text}")
+            self._set_status(f"Error: can't parse target: {text}", ERROR)
             return
         if len(target) == 2:
             self._table.setCurrentCell(target[0], target[1])
@@ -319,7 +320,7 @@ class DocumentMixin:
             self._table.setCurrentCell(r1, c1)
             self._table.clearSelection()
             self._table.setRangeSelected(QTableWidgetSelectionRange(r1, c1, r2, c2), True)
-        self._set_status(f"went to {text}")
+        self._set_status(f"went to {text}", RESULT)
 
     # --- named ranges ----------------------------------------------------
 
@@ -342,7 +343,7 @@ class DocumentMixin:
         self._doc.workbook.invalidate_caches()
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status(f"named {name.strip()} = {target}")
+        self._set_status(f"named {name.strip()} = {target}", RESULT)
 
     def show_name_manager(self) -> None:
         from .dialogs.name_manager_dialog import NameManagerDialog
@@ -362,7 +363,7 @@ class DocumentMixin:
         self._doc.workbook.sheet.validations.append((r1, c1, r2, c2, rule))
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status("validation applied")
+        self._set_status("validation applied", RESULT)
 
     def clear_validation(self) -> None:
         r1, c1, r2, c2 = self._selected_bounds()
@@ -374,7 +375,7 @@ class DocumentMixin:
             sheet.validations = kept
             self._doc.mark_dirty()
             self.refresh_table()
-            self._set_status("validation cleared")
+            self._set_status("validation cleared", RESULT)
 
     # --- cell styling ----------------------------------------------------
 
@@ -396,7 +397,7 @@ class DocumentMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         self._refresh_undo_history()
-        self._set_status(label)
+        self._set_status(label, RESULT)
 
     def toggle_style(self, field: str) -> None:
         """Toggle a boolean style (bold/italic/underline) across the selection.
@@ -439,7 +440,7 @@ class DocumentMixin:
             sheet.cell_styles.pop(key, None)
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status("cleared styles")
+        self._set_status("cleared styles", RESULT)
 
     # --- format painter --------------------------------------------------
 
@@ -456,7 +457,7 @@ class DocumentMixin:
         style = sheet.cell_styles.get((row, col))
         fmt = sheet.cell_formats.get((row, col))
         self._picked_format = (style, fmt)
-        self._set_status(f"picked format from {to_a1(row, col)}")
+        self._set_status(f"picked format from {to_a1(row, col)}", RESULT)
 
     def paste_format(self) -> None:
         """Apply the picked style + number format to the selection as one undo step.
@@ -467,7 +468,7 @@ class DocumentMixin:
         """
         picked = getattr(self, "_picked_format", None)
         if picked is None:
-            self._set_status("no format picked — copy a format first")
+            self._set_status("no format picked — copy a format first", RESULT)
             return
         style, fmt = picked
         cells = self._selection_cells()
@@ -485,7 +486,7 @@ class DocumentMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         self._refresh_undo_history()
-        self._set_status(f"pasted format to {len(cells)} cell(s)")
+        self._set_status(f"pasted format to {len(cells)} cell(s)", RESULT)
 
     def show_precedents(self) -> None:
         """Highlight the cells the selected formula reads from (its precedents)."""
@@ -497,10 +498,11 @@ class DocumentMixin:
         try:
             cells = precedents.precedent_cells(raw)
         except precedents.PrecedentError as exc:
-            self._set_status(f"precedents: {exc}")
+            self._set_status(f"Error: precedents: {exc}", ERROR)
             return
         if not cells:
-            self._set_status("no precedents — the cell isn't a formula with references")
+            self._set_status(
+                "no precedents — the cell isn't a formula with references", RESULT)
             return
         table = self._table
         table.clearSelection()
@@ -509,7 +511,7 @@ class DocumentMixin:
             if 0 <= pr < nr and 0 <= pc < nc:
                 table.setRangeSelected(QTableWidgetSelectionRange(pr, pc, pr, pc), True)
         self._set_status(
-            f"{len(cells)} precedent cell(s) of {to_a1(r, c)} highlighted")
+            f"{len(cells)} precedent cell(s) of {to_a1(r, c)} highlighted", RESULT)
 
     def _selected_bounds(self) -> tuple[int, int, int, int]:
         ranges = self._table.selectedRanges()
@@ -521,6 +523,11 @@ class DocumentMixin:
         return row, col, row, col
 
     def copy_selection(self) -> None:
+        self._copy_to_clip()
+        self._set_status(f"copied {self._clip.nrows}x{self._clip.ncols}", RESULT)
+
+    def _copy_to_clip(self) -> None:
+        """Copy the selection without a message, so a cut reports only the cut."""
         from ._qtcompat import QApplication
         from ..core.fill import copy_region, copy_region_values, region_to_tsv
 
@@ -534,16 +541,15 @@ class DocumentMixin:
             cb.setText(tsv)
         if getattr(self, "_clipboard", None) is not None:
             self._clipboard.add(tsv)
-        self._set_status(f"copied {self._clip.nrows}x{self._clip.ncols}")
 
     def cut_selection(self) -> None:
         """Copy the selection to the clip/clipboard, then clear it (one undo step)."""
-        self.copy_selection()                      # no mutation
+        self._copy_to_clip()                       # no mutation
         self._doc.checkpoint("cut")
         if self._clear_region(self._selected_bounds()):
             self._doc.mark_dirty()
             self.refresh_table()
-        self._set_status("cut")
+        self._set_status("cut", RESULT)
 
     def paste_at_cursor(self) -> None:
         from ._qtcompat import QApplication
@@ -559,13 +565,13 @@ class DocumentMixin:
             cb = QApplication.clipboard()
             text = cb.text() if cb is not None else ""
             if not text:
-                self._set_status("clipboard empty")
+                self._set_status("clipboard empty", RESULT)
                 return
             clip = clip_from_tsv(text, (row, col))
             paste_clip(sheet, clip, (row, col), mode="absolute", on_set=self._record)
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status("pasted")
+        self._set_status("pasted", RESULT)
 
     def paste_special(self) -> None:
         """Paste with options: values-only, transpose, and/or skip-blanks."""
@@ -581,7 +587,7 @@ class DocumentMixin:
             cb = QApplication.clipboard()
             ext_text = cb.text() if cb is not None else ""
             if not ext_text:
-                self._set_status("clipboard empty")
+                self._set_status("clipboard empty", RESULT)
                 return
 
         opts = PasteSpecialDialog.get_options(self, formulas_available=have_internal)
@@ -594,7 +600,7 @@ class DocumentMixin:
         else:
             base = clip_from_tsv(ext_text, (row, col))  # external text is values only
         if base is None:
-            self._set_status("nothing to paste")
+            self._set_status("nothing to paste", RESULT)
             return
         if opts["transpose"]:
             base = transpose_clip(base)
@@ -607,7 +613,7 @@ class DocumentMixin:
                    mode=mode, skip_blanks=opts["skip_blanks"], on_set=self._record)
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status("pasted special")
+        self._set_status("pasted special", RESULT)
 
     def _fill_from_handle(self, src, full) -> None:
         """Fill-handle drag: extend the seed block ``src`` to cover ``full``.
@@ -621,7 +627,7 @@ class DocumentMixin:
         fill_series_from(self._doc.workbook.sheet, src, full, on_set=self._record)
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status("filled series")
+        self._set_status("filled series", RESULT)
 
     def fill_down_selection(self) -> None:
         from ..core.fill import fill_down
@@ -630,7 +636,7 @@ class DocumentMixin:
         fill_down(self._doc.workbook.sheet, self._selected_bounds(), on_set=self._record)
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status("filled down")
+        self._set_status("filled down", RESULT)
 
     def fill_right_selection(self) -> None:
         from ..core.fill import fill_right
@@ -639,7 +645,7 @@ class DocumentMixin:
         fill_right(self._doc.workbook.sheet, self._selected_bounds(), on_set=self._record)
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status("filled right")
+        self._set_status("filled right", RESULT)
 
     def _clear_region(self, bounds) -> bool:
         """Clear the cells in ``bounds`` (recording each); returns whether anything changed."""
@@ -659,7 +665,7 @@ class DocumentMixin:
         if self._clear_region(self._selected_bounds()):
             self._doc.mark_dirty()
             self.refresh_table()
-            self._set_status("cleared")
+            self._set_status("cleared", RESULT)
 
     # --- undo / redo -----------------------------------------------------
 
@@ -667,17 +673,17 @@ class DocumentMixin:
         if self._doc.undo():
             self.refresh_table()
             self._refresh_undo_history()
-            self._set_status("undo")
+            self._set_status("undo", RESULT)
         else:
-            self._set_status("nothing to undo")
+            self._set_status("nothing to undo", RESULT)
 
     def redo_edit(self) -> None:
         if self._doc.redo():
             self.refresh_table()
             self._refresh_undo_history()
-            self._set_status("redo")
+            self._set_status("redo", RESULT)
         else:
-            self._set_status("nothing to redo")
+            self._set_status("nothing to redo", RESULT)
 
     def jump_undo(self, times: int) -> None:
         for _ in range(times):
@@ -685,7 +691,7 @@ class DocumentMixin:
                 break
         self.refresh_table()
         self._refresh_undo_history()
-        self._set_status("undo")
+        self._set_status("undo", RESULT)
 
     def jump_redo(self, times: int) -> None:
         for _ in range(times):
@@ -693,7 +699,7 @@ class DocumentMixin:
                 break
         self.refresh_table()
         self._refresh_undo_history()
-        self._set_status("redo")
+        self._set_status("redo", RESULT)
 
     def show_undo_history(self) -> None:
         from .dialogs.undo_history_dialog import UndoHistoryDialog
@@ -833,7 +839,7 @@ class DocumentMixin:
         item = table.item(max(0, table.currentRow()), max(0, table.currentColumn()))
         if item is not None:
             table.scrollToItem(item)
-        self._set_status(message)
+        self._set_status(message, RESULT)
 
     # --- sheets ----------------------------------------------------------
 
@@ -852,7 +858,7 @@ class DocumentMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         self._update_title()
-        self._set_status(f"inserted sheet {sheet.name}")
+        self._set_status(f"inserted sheet {sheet.name}", RESULT)
 
     def duplicate_sheet(self) -> None:
         """Copy the active sheet (cells + styles) into a new sheet and switch to it."""
@@ -880,7 +886,7 @@ class DocumentMixin:
         rebuild = getattr(self, "_rebuild_tabs", None)
         if rebuild is not None:
             rebuild()
-        self._set_status(f"duplicated to {name}")
+        self._set_status(f"duplicated to {name}", RESULT)
 
     def delete_sheet(self) -> None:
         """Delete the active sheet (a workbook keeps at least one)."""
@@ -904,7 +910,7 @@ class DocumentMixin:
         rebuild = getattr(self, "_rebuild_tabs", None)
         if rebuild is not None:
             rebuild()
-        self._set_status(f"deleted sheet {name}")
+        self._set_status(f"deleted sheet {name}", RESULT)
 
     def next_sheet(self) -> None:
         self._switch_sheet(1)
@@ -917,7 +923,7 @@ class DocumentMixin:
         wb.active = (wb.active + delta) % len(wb.sheets)
         self.refresh_table()
         self._update_title()
-        self._set_status(f"sheet: {wb.sheet.name} ({wb.active + 1}/{len(wb.sheets)})")
+        self._set_status(f"sheet: {wb.sheet.name} ({wb.active + 1}/{len(wb.sheets)})", RESULT)
 
     def rename_sheet(self) -> None:
         from ._qtcompat import QInputDialog
@@ -931,6 +937,6 @@ class DocumentMixin:
             rebuild = getattr(self, "_rebuild_tabs", None)
             if rebuild is not None:
                 rebuild()
-            self._set_status(f"renamed to {name.strip()}")
+            self._set_status(f"renamed to {name.strip()}", RESULT)
 
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .announce import RESULT
+
 
 class ConsoleMixin:
     def _require_code_consent(self, what: str = "This feature") -> bool:
@@ -48,9 +50,9 @@ class ConsoleMixin:
         box.exec()
         if box.clickedButton() is enable:
             self._settings.code_consent = True
-            self._set_status("code execution enabled for this profile")
+            self._set_status("code execution enabled for this profile", RESULT)
             return True
-        self._set_status("code execution stays disabled")
+        self._set_status("code execution stays disabled", RESULT)
         return False
 
     _ISOLATION_ORDER = ("off", "restricted", "isolated", "strict")
@@ -106,18 +108,18 @@ class ConsoleMixin:
             self._macro_bridge = None
         if level == "off":
             self._set_status("code isolation: OFF — code runs in-process, no "
-                             "worker or limits (not a security boundary)")
+                             "worker or limits (not a security boundary)", RESULT)
         elif level == "isolated":
             self._set_status("code isolation: ISOLATED — out-of-process worker + "
-                             "resource limits (crash isolation, not a boundary)")
+                             "resource limits (crash isolation, not a boundary)", RESULT)
         else:  # strict
             strat = _sandbox.select_confinement()
             if strat.available():
-                self._set_status(f"code isolation: STRICT — {strat.describe()}")
+                self._set_status(f"code isolation: STRICT — {strat.describe()}", RESULT)
             else:
                 self._set_status("code isolation: STRICT — but no OS confinement "
                                  "is available here, so code execution will "
-                                 "refuse to run (fail-closed).")
+                                 "refuse to run (fail-closed).", RESULT)
 
     def cycle_code_isolation(self) -> None:
         """Cycle the code-isolation level off → isolated → strict → off (the

@@ -44,7 +44,7 @@ def test_cluster_reflects_vim_and_theme(win):
 
 
 def test_cluster_dirty_marker(win):
-    assert "saved" in win._sb_dirty.text()        # fresh doc is clean
+    assert win._sb_dirty.text() == "Saved"        # fresh doc is clean
     win._commit_cell(0, 0, "x")                   # mutate -> dirty
     win.refresh_table()
-    assert "unsaved" in win._sb_dirty.text()
+    assert win._sb_dirty.text() == "Unsaved"
