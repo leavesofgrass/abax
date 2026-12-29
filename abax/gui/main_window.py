@@ -10,6 +10,8 @@ from __future__ import annotations
 from ._qtcompat import (
     ANNOUNCE_SUPPORTED,
     QAction,
+    QApplication,
+    QDockWidget,
     QEvent,
     QKeySequence,
     QLineEdit,
@@ -31,8 +33,11 @@ from .mixin_pm import PMMixin
 from .mixin_settings import SettingsMixin
 from .modes import Mode, start_state
 from ..core.reference import to_a1
+from ..settings import startup_theme
 
 READ_STATUS_KEY = "Ctrl+Shift+R"
+# Polite, so it follows the screen reader's own naming of the control.
+AREA_KIND = RESULT
 
 
 def _as_number(val) -> float | None:
@@ -74,7 +79,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         from . import icons as _icons
         from .theming import theme_for as _theme_for
         _icons.set_icon_color(
-            _theme_for(getattr(self._settings, "theme", "galaxy")).q_color("fg_primary"))
+            _theme_for(startup_theme(self._settings)).q_color("fg_primary"))
         from ..core.clipboard import ClipboardManager
         from ..engine.document import Document
         from ..recorder import MacroRecorder
@@ -226,6 +231,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._tabs.customContextMenuRequested.connect(self._sheet_tab_menu)
         add_sheet_btn = QPushButton("+", self)
         add_sheet_btn.setFixedWidth(26)
+        add_sheet_btn.setAccessibleName("Add sheet")
         add_sheet_btn.setToolTip("Add a sheet")
         add_sheet_btn.clicked.connect(self.insert_sheet)
         tab_row = QHBoxLayout()
@@ -238,6 +244,12 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         layout.addWidget(tab_holder)
 
         self.setCentralWidget(central)
+        # Tab goes in reading order. The grid keeps Tab to move between cells;
+        # F6 is the way out of it.
+        order = (self._name_box, self._formula_bar, self._table, self._tabs,
+                 add_sheet_btn)
+        for before, after in zip(order, order[1:]):
+            QWidget.setTabOrder(before, after)
         self.setStatusBar(QStatusBar(self))
         # Compact progress bar in the status bar, shown only during async I/O.
         self._progress = QProgressBar(self)
@@ -427,6 +439,9 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._act(m_view, "Clip&board history", self.show_clipboard, "Ctrl+Shift+V")
         self._act(m_view, "Manage clip&board...", self.manage_clipboard)
         self._act(m_view, "Open default &workspace", self.open_default_workspace)
+        m_view.addSeparator()
+        self._act(m_view, "Ne&xt area", lambda: self.focus_area(1), "F6")
+        self._act(m_view, "Previou&s area", lambda: self.focus_area(-1), "Shift+F6")
         m_view.addSeparator()
         act_tb = self._act(m_view, "Show &toolbar", self.toggle_toolbar)
         act_tb.setCheckable(True)
@@ -833,7 +848,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         vim = getattr(self._settings, "vim_mode", True)
         for label, text in (
             (self._sb_vim, self._mode.label + (", vim on" if vim else "")),
-            (self._sb_theme, getattr(self._settings, "theme", "")),
+            (self._sb_theme, startup_theme(self._settings)),
             (self._sb_dirty, "Unsaved" if getattr(self._doc, "dirty", False) else "Saved"),
         ):
             label.setText(text)
@@ -1208,6 +1223,62 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         QToolTip.showText(pos, format_hint(hint, ("<b>", "</b>")), self._formula_bar)
 
     # --- keyboard ---------------------------------------------------------
+
+    def _areas(self) -> list:
+        """``(name, area, what to focus)`` for each stop of F6, in order."""
+        areas = [(w.accessibleName(), w, w)
+                 for w in (self._table, self._formula_bar, self._name_box)]
+        # Sorted by place and title: raising a panel changes the child order.
+        docks = [d for d in self.findChildren(QDockWidget) if not d.isHidden()]
+        docks.sort(key=lambda d: (self.dockWidgetArea(d).value, d.windowTitle()))
+        for dock in docks:
+            stop = self._panel_stop(dock)
+            if stop is not None:
+                areas.append((dock.windowTitle(), dock, stop))
+        return areas
+
+    @staticmethod
+    def _panel_stop(dock):
+        """The control last used in a panel, else its first; None if it has none."""
+        content = dock.widget()
+        if content is None:
+            return None
+
+        def usable(w) -> bool:
+            return ((w is content or content.isAncestorOf(w)) and w.isEnabled()
+                    and w.isVisibleTo(dock)
+                    and bool(w.focusPolicy().value & Qt.FocusPolicy.TabFocus.value))
+
+        last = content.focusWidget()
+        if last is not None and usable(last):
+            return last
+        w = content
+        while not usable(w):
+            w = w.nextInFocusChain()
+            if w is None or w is content:
+                return None
+        return w
+
+    def focus_area(self, step: int) -> None:
+        """Move the focus to the next (1) or previous (-1) area, and name it.
+
+        From anywhere that is not an area, such as the sheet tabs, it goes to
+        the grid.
+        """
+        areas = self._areas()
+        focused = QApplication.focusWidget() or self.focusWidget()
+        here = None
+        if focused is not None:
+            here = next((i for i, (_name, area, _stop) in enumerate(areas)
+                         if area is focused or area.isAncestorOf(focused)), None)
+        name, area, stop = areas[0 if here is None else (here + step) % len(areas)]
+        if isinstance(area, QDockWidget):
+            area.raise_()                      # it may be behind another tab
+        if not stop.isActiveWindow():          # to or from a floating panel
+            stop.window().activateWindow()
+        stop.setFocus(Qt.FocusReason.ShortcutFocusReason)
+        announcer_for(self).say(name, AREA_KIND, source=stop.window(),
+                                show=lambda _text: None, remember=False)
 
     def changeEvent(self, event) -> None:  # noqa: N802 (Qt override)
         super().changeEvent(event)

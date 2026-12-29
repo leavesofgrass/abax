@@ -121,6 +121,8 @@ class PaletteMixin:
             "Choose theme...": self.choose_theme,
             "Preferences...": self.show_preferences,
             "Read status": self.read_status,
+            "Next area": lambda: self.focus_area(1),
+            "Previous area": lambda: self.focus_area(-1),
             "Toggle vim mode": self.toggle_vim_mode,
             "Recalculate": self._recalculate,
             "Recalculate sheet": self._recalculate_sheet,
