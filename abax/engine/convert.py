@@ -13,7 +13,7 @@ Two backends behind one call:
 The routing is by extension: a tabular→tabular pair uses the workbook engine;
 anything else is handed to pandoc. :func:`batch_convert` applies this to many
 files at once and returns a per-file result so the GUI can report successes and
-failures together.
+failures together. Both can also hand back what a file lost on the way.
 """
 
 from __future__ import annotations
@@ -99,12 +99,15 @@ def pandoc_convert(src: str, dst: str, timeout: int = 180) -> None:
         raise ConvertError(msg or f"pandoc exited with status {proc.returncode}")
 
 
-def convert_file(src: str, dst: str) -> str:
+def convert_file(src: str, dst: str, notes: list[str] | None = None) -> str:
     """Convert one file ``src`` → ``dst``, choosing the backend by extension.
 
     Returns ``"tabular"`` or ``"document"`` for the backend used. Raises
     :class:`ConvertError` on failure (including a clear message when a document
     conversion needs pandoc and it isn't installed).
+
+    ``notes``, when given, gains one line for each thing the workbook engine
+    could not carry, from the reading first and then from the writing.
     """
     if not os.path.isfile(src):
         raise ConvertError(f"no such file: {src}")
@@ -116,9 +119,13 @@ def convert_file(src: str, dst: str) -> str:
         from .document import Document
 
         try:
-            Document.open(src).save(dst)
+            doc = Document.open(src)
+            found = list(doc.warnings)     # save() replaces them with its own
+            doc.save(dst)
         except Exception as exc:  # noqa: BLE001 — surface any read/write failure
             raise ConvertError(str(exc)) from exc
+        if notes is not None:
+            notes += found + doc.warnings
         return "tabular"
 
     pandoc_convert(src, dst)
@@ -127,21 +134,26 @@ def convert_file(src: str, dst: str) -> str:
 
 def batch_convert(
     paths: list[str], out_dir: str, out_ext: str,
+    notes: dict[str, list[str]] | None = None,
 ) -> list[tuple[str, str | None, str | None]]:
     """Convert every path in ``paths`` into ``out_dir`` with extension ``out_ext``.
 
     Returns one ``(src, dst_or_None, error_or_None)`` tuple per input: on success
     ``dst`` is the written path and ``error`` is None; on failure ``dst`` is None
-    and ``error`` is the message. One bad file never stops the rest.
+    and ``error`` is the message. One bad file never stops the rest. ``notes``,
+    when given, gains ``{src: lines}`` for each file that lost something.
     """
     ext = out_ext if out_ext.startswith(".") else "." + out_ext
     results: list[tuple[str, str | None, str | None]] = []
     for src in paths:
         base = os.path.splitext(os.path.basename(src))[0]
         dst = os.path.join(out_dir, base + ext)
+        found: list[str] = []
         try:
-            convert_file(src, dst)
+            convert_file(src, dst, found)
             results.append((src, dst, None))
+            if found and notes is not None:
+                notes[src] = found
         except ConvertError as exc:
             results.append((src, None, str(exc)))
         except Exception as exc:  # noqa: BLE001 — defensive; report, don't abort the batch

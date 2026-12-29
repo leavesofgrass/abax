@@ -20,8 +20,13 @@ is dots 4,5,6,8; a cell renders as ``chr(0x2800 | bits)``.
 
 from __future__ import annotations
 
+import ast
+import logging
 import math
-from typing import Callable
+from types import CodeType
+from typing import Callable, Iterable
+
+_log = logging.getLogger(__name__)
 
 # Points are (x, y) pairs; y is None at undefined samples.
 Point = tuple[float, "float | None"]
@@ -31,8 +36,8 @@ class GraphError(Exception):
     """Raised when an expression cannot be compiled or safely evaluated."""
 
 
-# Safe names exposed to a compiled expression, in addition to ``x``. Anything
-# not present here (and ``__builtins__`` being empty) makes the eval fail.
+# Safe names exposed to a compiled expression, in addition to its variables.
+# checked_code refuses any other name before anything is evaluated.
 _SAFE_NAMES: dict[str, object] = {
     "sin": math.sin,
     "cos": math.cos,
@@ -97,19 +102,91 @@ _PIXEL_BITS: tuple[tuple[int, ...], ...] = (
 _BRAILLE_BASE = 0x2800
 
 
+_OPERATORS = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow,
+              ast.UAdd, ast.USub)
+
+# How the refusals name the parts of Python that are not arithmetic.
+_REFUSED: tuple[tuple[tuple[type, ...], str], ...] = (
+    ((ast.Attribute,), "a dot after a name or value"),
+    ((ast.Subscript, ast.List), "square brackets"),
+    ((ast.Tuple,), "a comma outside a function"),
+    ((ast.Compare,), "a comparison"),
+    ((ast.BoolOp,), "and, or, not"),
+    ((ast.IfExp,), "an if"),
+    ((ast.JoinedStr,), "text"),
+    ((ast.Starred,), "a star before a value"),
+    ((ast.NamedExpr,), "a name being set"),
+    ((ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp), "a loop"),
+)
+
+
+def _refusal(tree: ast.Expression, variables: Iterable[str]) -> str:
+    """Why ``tree`` is more than arithmetic on allowed names; "" when it is not.
+
+    An allow-list: a kind of node not named here is refused, so a later Python
+    cannot add a way through.
+    """
+    called = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Expression, ast.Load, ast.BinOp, *_OPERATORS)):
+            continue                    # the walk reaches a BinOp's operator by itself
+        if isinstance(node, ast.UnaryOp):
+            if isinstance(node.op, ast.Not):
+                return "not allowed: and, or, not"
+        elif isinstance(node, (ast.operator, ast.unaryop)):
+            return "not allowed: this operator, use + - * / ^"
+        elif isinstance(node, ast.Constant):
+            if type(node.value) not in (int, float):     # a bool is an int subclass
+                text = isinstance(node.value, (str, bytes))
+                return f"not allowed: {'text' if text else node.value}"
+        elif isinstance(node, ast.Name):
+            known = node.id in variables or node.id in _SAFE_NAMES
+            function = node.id not in variables and callable(_SAFE_NAMES.get(node.id))
+            if not known:
+                return f"unknown name: {node.id}"
+            if function and id(node) not in called:
+                return f"{node.id} needs a value, as in {node.id}(x)"
+            if not function and id(node) in called:
+                return f"{node.id} is not a function"
+        elif isinstance(node, ast.Call):
+            if not isinstance(node.func, ast.Name):
+                return "not allowed: calling anything but a function name"
+            if node.keywords:
+                return f"not allowed: a named argument, {node.keywords[0].arg}"
+        else:
+            return "not allowed: " + next(
+                (words for kinds, words in _REFUSED if isinstance(node, kinds)),
+                "anything but arithmetic")
+    return ""
+
+
+def checked_code(expr: str, variables: Iterable[str]) -> CodeType:
+    """Compile ``expr`` for ``eval``, once it is known to be only arithmetic.
+
+    Numbers, ``variables``, the names in ``_SAFE_NAMES``, arithmetic and calls to
+    the safe functions pass. A caret ``^`` is treated as ``**``. Anything else
+    raises :class:`GraphError` saying what was refused, before any of it runs.
+    """
+    try:
+        tree = ast.parse(expr.replace("^", "**"), "<expression>", "eval")
+        refusal = _refusal(tree, variables)
+        if not refusal:
+            return compile(tree, "<expression>", "eval")
+    except (SyntaxError, ValueError) as exc:
+        raise GraphError(f"cannot compile {expr!r}: {exc}") from exc
+    except (RecursionError, MemoryError) as exc:
+        raise GraphError("expression too long or too deeply nested") from exc
+    raise GraphError(refusal)
+
+
 def compile_expr(expr: str) -> Callable[[float], float]:
     """Compile ``expr`` into a callable ``f(x) -> float``.
 
-    The expression is evaluated with an empty ``__builtins__`` and only the safe
-    math names (plus ``x``) in scope. A caret ``^`` is treated as ``**``. Raises
-    :class:`GraphError` if the expression cannot be compiled or references a name
-    outside the allowed set.
+    :func:`checked_code` says what an expression may hold; it is evaluated with
+    an empty ``__builtins__`` and only the safe math names (plus ``x``) in scope.
+    Raises :class:`GraphError` if it cannot be compiled or holds anything else.
     """
-    source = expr.replace("^", "**")
-    try:
-        code = compile(source, "<graph-expr>", "eval")
-    except SyntaxError as exc:
-        raise GraphError(f"cannot compile {expr!r}: {exc}") from exc
+    code = checked_code(expr, ("x",))
 
     globals_ns: dict[str, object] = {"__builtins__": {}}
 
@@ -117,19 +194,20 @@ def compile_expr(expr: str) -> Callable[[float], float]:
         local_ns = dict(_SAFE_NAMES)
         local_ns["x"] = x
         try:
-            return eval(code, globals_ns, local_ns)  # noqa: S307 - sandboxed ns
+            return eval(code, globals_ns, local_ns)  # noqa: S307 - checked_code let it through
         except (ValueError, ZeroDivisionError, OverflowError, ArithmeticError):
             raise
-        except Exception as exc:  # NameError, TypeError, etc.
+        except Exception as exc:  # TypeError: a wrong number of arguments
             raise GraphError(f"cannot evaluate {expr!r}: {exc}") from exc
 
-    # Probe once so name errors surface at compile time, not first sample.
+    # Probe once so a wrong call surfaces at compile time, not first sample.
     try:
         f(0.0)
     except GraphError:
         raise
-    except (ValueError, ZeroDivisionError, OverflowError, ArithmeticError):
-        pass  # domain error at x=0 is fine; the expression itself is valid
+    except (ValueError, ZeroDivisionError, OverflowError, ArithmeticError) as exc:
+        # A domain error at x=0 is fine; the expression itself is valid.
+        _log.debug("expression is undefined at 0: %s", exc)
     return f
 
 
@@ -161,8 +239,11 @@ def sample(
             if not math.isfinite(y):
                 y = None
         except (ValueError, ZeroDivisionError, OverflowError, ArithmeticError):
-            y = None
+            y = None                    # counted and logged below
         points.append((x, y))
+    undefined = sum(y is None for _x, y in points)
+    if undefined:
+        _log.debug("%d of %d points are undefined", undefined, len(points))
     return points
 
 

@@ -13,7 +13,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ._qtcompat import QFileDialog, QMessageBox
+from ._qtcompat import (
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QLabel,
+    QListWidget,
+    QMessageBox,
+    QVBoxLayout,
+)
 from .announce import ERROR, PROGRESS, RESULT
 
 _OPEN_FILTER = (
@@ -33,7 +41,39 @@ _SAVE_FILTER = (
 )
 
 
+def _note_count(notes) -> str:
+    return f"{len(notes)} note{'' if len(notes) == 1 else 's'} about this file"
+
+
+class FileNotesDialog(QDialog):
+    """What the last open or save of the window's file could not carry over."""
+
+    def __init__(self, win) -> None:
+        super().__init__(win)
+        notes = win._doc.warnings
+        self.setWindowTitle(_note_count(notes))
+        self.resize(560, 300)
+        self._list = QListWidget()
+        self._list.setAccessibleName("File notes")
+        self._list.setWordWrap(True)
+        self._list.addItems(notes)
+        self._list.setCurrentRow(0)
+        label = QLabel("&Lost or changed in this file:")
+        label.setBuddy(self._list)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addWidget(label)
+        layout.addWidget(self._list)
+        layout.addWidget(buttons)
+        self._list.setFocus()
+
+
 class DocumentIOMixin:
+    #: The notes last put in front of the user, so that saving the same file
+    #: again counts them without opening the list each time.
+    _notes_shown: "list[str] | None" = None
+
     def new_document(self) -> None:
         from ..engine.document import Document
 
@@ -71,7 +111,31 @@ class DocumentIOMixin:
         self.refresh_table()
         self._restore_view_layout()
         self._update_title()
-        self._set_status(f"opened {doc.title}", RESULT)
+        self._notes_shown = None        # another file: its notes are news
+        self._report_file(f"opened {doc.title}")
+
+    def _report_file(self, done: str) -> None:
+        """Say what was done, after the count of what the file lost, if anything."""
+        notes = self._doc.warnings
+        if not notes:
+            self._set_status(done, RESULT)
+            return
+        self._set_status(f"{_note_count(notes)}, {done}", RESULT)
+        if notes != self._notes_shown:
+            self.show_file_notes()
+
+    def show_file_notes(self) -> None:
+        """List what the last open or save of this file could not carry over."""
+        notes = self._doc.warnings
+        if not notes:
+            self._set_status("no notes about this file", RESULT)
+            return
+        self._notes_shown = list(notes)
+        dialog = FileNotesDialog(self)
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.finished.connect(lambda _code: self._table.setFocus())
+        # open(), not exec(): a load or a save is still putting the window back.
+        dialog.open()
 
     # --- view-layout persistence (column widths / row heights / freeze) ----
     #
@@ -353,7 +417,8 @@ class DocumentIOMixin:
         self.refresh_table()
         self._restore_view_layout()  # a URL may point at an .abax carrying layout
         self._update_title()
-        self._set_status(f"imported from URL into {doc.title}", RESULT)
+        self._notes_shown = None
+        self._report_file(f"imported from URL into {doc.title}")
 
     # --- Connected Data: web table / REST / database import ---------------
 
@@ -471,6 +536,8 @@ class DocumentIOMixin:
         table, ok = QInputDialog.getItem(
             self, "Import from database", "Table:", list(tables), 0, False)
         if not ok or not table:
+            # Without this, "connecting to database..." stays the last message.
+            self._set_status("canceled, nothing imported", RESULT)
             return
 
         def read():
@@ -510,15 +577,19 @@ class DocumentIOMixin:
         from ..workers import IOWorker
 
         self._run_io(IOWorker("save", str(target), snapshot),
-                     on_success=lambda _obj: self._save_succeeded(target),
+                     on_success=lambda saved: self._save_succeeded(
+                         target, saved.warnings),
                      busy_msg=f"saving {target.name}...")
 
-    def _save_succeeded(self, target) -> None:
+    def _save_succeeded(self, target, notes=()) -> None:
+        # The notes are on the snapshot that was saved; they replace the ones
+        # from the load, as they do in Document.save.
+        self._doc.warnings = list(notes)
         self._doc.path = Path(target)
         self._doc.dirty = False
         self._remember_recent(str(target))
         self._update_title()
-        self._set_status(f"saved {Path(target).name}", RESULT)
+        self._report_file(f"saved {Path(target).name}")
 
     def save_document_as(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Save spreadsheet", "", _SAVE_FILTER)

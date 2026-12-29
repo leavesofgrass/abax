@@ -26,6 +26,7 @@ Nothing here imports Qt / Textual / curses, so it stays a fast path.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import platform
 import sys
@@ -35,6 +36,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import _runtime as rt
+
+_log = logging.getLogger(__name__)
 
 # Exit codes: 0 = healthy, non-zero = a probe reported a problem. Kept small and
 # additive so a caller can still distinguish "ran but degraded" from a crash.
@@ -126,7 +129,7 @@ def _build_kind() -> str:
         if ".pyz" in str(Path(__file__).resolve()).lower():
             return "zipapp (abax.pyz)"
     except Exception:
-        pass
+        _log.debug("the package location cannot be read", exc_info=True)
     return "installed package"
 
 
@@ -142,6 +145,7 @@ def _abax_build(add: Add) -> None:
         add("version", detail=__version__)
     except Exception:
         # A version that can't be read is itself worth seeing in a bug report.
+        _log.debug("the version cannot be read", exc_info=True)
         add("version", detail="(unknown)")
     add("build", detail=_build_kind())
     add("location", detail=Path(__file__).resolve().parent)
@@ -153,11 +157,13 @@ def _python_and_platform(add: Add) -> None:
         add("python", detail=f"{platform.python_version()} "
                              f"({platform.python_implementation()})")
     except Exception:
+        _log.debug("platform.python_version failed", exc_info=True)
         add("python", detail=sys.version.split()[0])
     add("executable", detail=sys.executable or "(unknown)")
     try:
         add("platform", detail=platform.platform())
     except Exception:
+        _log.debug("platform.platform failed", exc_info=True)
         add("platform", detail=sys.platform)
     add("machine", detail=platform.machine() or "(unknown)")
 
@@ -184,6 +190,21 @@ def _dependency_matrix(add: Add) -> None:
             add(name, "missing", f"fallback: {fallback}")
 
 
+def _function_packs(add: Add) -> None:
+    """Whether every pack of worksheet functions loaded.
+
+    The packs need nothing outside Python, so one that failed is a broken
+    install: its functions all show ``#NAME?``.
+    """
+    from .core.functions import FUNCTION_PACKS, PACK_FAILURES
+
+    for pack, reason in PACK_FAILURES.items():
+        add(pack, "problem", f"did not load, its functions are missing. {reason}",
+            problem=True)
+    if not PACK_FAILURES:
+        add("function packs", "ok", f"all {len(FUNCTION_PACKS)} loaded")
+
+
 def _read_isolation_level() -> str:
     """The active ``code_isolation`` level from settings, defaulting to the same
     ``"isolated"`` the app uses when the setting is absent or unreadable."""
@@ -193,6 +214,7 @@ def _read_isolation_level() -> str:
         s = load_settings(rt.CONFIG_DIR / "settings.json")
         return getattr(s, "code_isolation", "isolated")
     except Exception:
+        _log.debug("the isolation level cannot be read", exc_info=True)
         return "isolated"
 
 
@@ -251,7 +273,7 @@ def _code_isolation(add: Add) -> None:
         try:
             add("confinement detail", detail=confinement.describe())
         except Exception:
-            pass
+            _log.debug("the confinement cannot describe itself", exc_info=True)
 
     # Strict mode with nothing to confine it means no code runs at all: a real,
     # actionable problem.
@@ -371,6 +393,7 @@ _SECTIONS: tuple[tuple[str, Callable[[Add], None], bool], ...] = (
     ("abax", _abax_build, False),
     ("Python & platform", _python_and_platform, False),
     ("Optional dependencies", _dependency_matrix, False),
+    ("Function packs", _function_packs, True),
     ("Code isolation & sandbox", _code_isolation, False),
     ("Runtime directories", _runtime_directories, True),
     ("Settings", _settings_health, True),
@@ -402,8 +425,8 @@ def run_doctor(stream=None, *, json_output: bool = False) -> int:
     *stream* defaults to :data:`sys.stdout`; ``json_output`` writes the same
     report as JSON. Returns ``0`` when every probe was happy, or a non-zero exit
     code when one reported a problem (an unwritable runtime directory, an
-    unparseable ``settings.json``, or strict isolation selected with no
-    confinement available). Never raises: each section is independently guarded,
+    unparseable ``settings.json``, a function pack that did not load, or strict
+    isolation selected with no confinement available). Never raises: each section is independently guarded,
     so even a wholly broken environment yields a report rather than a traceback.
     """
     if stream is None:
@@ -414,7 +437,7 @@ def run_doctor(stream=None, *, json_output: bool = False) -> int:
         try:
             stream.write(line + "\n")
         except Exception:  # a closed pipe or an odd encoding costs a line, not the report
-            pass
+            _log.debug("a report line could not be written", exc_info=True)
     return PROBLEM if report.problems else OK
 
 

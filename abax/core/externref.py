@@ -21,12 +21,14 @@ Reading another file the moment a workbook opens is a side effect a malicious
 opts in (settings ``external_refs_enabled``), every external ref resolves to
 ``#OFF!`` and no file is read. Paths are resolved relative to the open workbook's
 directory (set via :meth:`ExternalRefHub.set_base_dir`) and only known workbook
-extensions are loaded. The loader is injected/lazy so this module stays within
-the pure-core layer and is unit-testable with a fake loader.
+extensions are loaded. This module never imports the engine: whoever can read
+workbook files calls :func:`register_loader` (``engine.extloaders`` does, when it
+is imported), and a test can set ``hub.loader`` to a fake.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 from pathlib import Path
@@ -34,13 +36,13 @@ from typing import Any, Callable
 
 from .errors import CellError
 
+_log = logging.getLogger(__name__)
+
 #: Shown when external refs are disabled (mirrors live data's marker).
 OFF_MARKER = "#OFF!"
 
-#: Workbook file extensions the hub is willing to load. The native formats are
-#: listed here for the pure-core path; the full set (adding .xlsx/.csv/.tsv via
-#: the engine loaders) is ``engine.extloaders.SUPPORTED_SUFFIXES``, consulted
-#: lazily in ``_resolve_path`` so core stays import-clean when engine is absent.
+#: Workbook file extensions the hub is willing to load. These are the native
+#: formats; :func:`register_loader` replaces them with what its loader can read.
 ALLOWED_SUFFIXES = (".abax", ".json")
 
 _EXTERNAL_RE = re.compile(r"^\[([^\]]+)\](.*)$")
@@ -63,16 +65,21 @@ def parse_external(sheet_name: str) -> "tuple[str, str] | None":
     return m.group(1).strip(), m.group(2).strip()
 
 
+_registered: "Loader | None" = None
+
+
+def register_loader(loader: Loader, suffixes: "tuple[str, ...]") -> None:
+    """Give every hub the loader for files ending in one of ``suffixes``."""
+    global _registered, ALLOWED_SUFFIXES
+    _registered = loader
+    ALLOWED_SUFFIXES = tuple(suffixes)
+
+
 def _default_loader(path: Path) -> Any:
-    """Load a workbook via the engine loaders (imported lazily to stay in core).
-
-    Routes by extension: native .abax/.json through Document, and .xlsx/.csv/.tsv
-    through the read-only external loaders (values only — an external xlsx's
-    formulas are never evaluated).
-    """
-    from ..engine.extloaders import load_external
-
-    return load_external(path)
+    """Load a workbook with whatever :func:`register_loader` was given."""
+    if _registered is None:
+        raise RuntimeError("no loader registered for external workbooks")
+    return _registered(path)
 
 
 class _Book:
@@ -149,13 +156,7 @@ class ExternalRefHub:
             if base is None:
                 return None
             p = base / p
-        # Prefer the engine's full suffix set (native + xlsx/csv/tsv); fall back
-        # to the native-only tuple if engine is unavailable (pure-core install).
-        try:
-            from ..engine.extloaders import SUPPORTED_SUFFIXES as allowed
-        except Exception:  # noqa: BLE001
-            allowed = ALLOWED_SUFFIXES
-        if p.suffix.lower() not in allowed:
+        if p.suffix.lower() not in ALLOWED_SUFFIXES:
             return None
         return p
 
@@ -201,6 +202,7 @@ class ExternalRefHub:
                     raise FileNotFoundError(path)
                 wb = self.loader(path)
             except Exception as exc:  # noqa: BLE001 — record, never crash
+                _log.debug("external workbook %s did not load", path, exc_info=True)
                 book.error = f"{type(exc).__name__}: {exc}"
                 book.workbook = None
             else:
@@ -216,12 +218,15 @@ class ExternalRefHub:
         try:
             target = workbook.get_sheet(sheet) if sheet else workbook.sheet
         except Exception:  # noqa: BLE001
+            _log.debug("external sheet %r cannot be read", sheet, exc_info=True)
             return CellError(CellError.REF)
         if target is None:
             return CellError(CellError.REF)
         try:
             value = target.get_value(row, col)
         except Exception:  # noqa: BLE001
+            _log.debug("external cell %s,%s in %r cannot be read", row, col, sheet,
+                       exc_info=True)
             return CellError(CellError.REF)
         return value
 
