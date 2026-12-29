@@ -3453,7 +3453,7 @@ class _StubWindow:
         self.applied.append((resp, what))
         return True
 
-    def _set_status(self, msg):
+    def _set_status(self, msg, kind=None):
         self.status.append(msg)
 
     def _require_code_consent(self, what="?"):

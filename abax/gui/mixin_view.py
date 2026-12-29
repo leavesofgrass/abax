@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .announce import ECHO, ERROR, PROGRESS, RESULT
 from .modes import Event
 from .theming import apply_theme, theme_for
 
@@ -96,7 +97,7 @@ class ViewMixin:
         z = max(0.5, min(3.0, round(z, 1)))
         self._settings.zoom = z
         self.apply_current_theme()
-        self._set_status(f"zoom {int(z * 100)}%")
+        self._set_status(f"zoom {int(z * 100)}%", RESULT)
 
     def zoom_in(self) -> None:
         self._set_zoom(float(getattr(self._settings, "zoom", 1.0) or 1.0) + 0.1)
@@ -119,15 +120,23 @@ class ViewMixin:
         PreferencesDialog(self).exec()
 
     def set_theme(self, name: str) -> None:
+        from ._qtcompat import QApplication
+
         self._settings.theme = name
         self.apply_current_theme()
-        self._set_status(f"theme: {name}")
+        # In a dialog the theme is a list item, which the screen reader names.
+        in_dialog = QApplication.activeModalWidget() is not None
+        self._set_status(f"theme: {name}", ECHO if in_dialog else RESULT)
 
     def set_vim_mode(self, on: bool) -> None:
+        before = self._mode.mode
         self._settings.vim_mode = bool(on)
-        self._set_status(f"vim mode: {'on' if on else 'off'}")
         self.mode_event(Event.VIM_CHANGED)
         self._update_status_cluster()
+        # When the mode changed too, "Insert mode" has already been spoken.
+        mode_spoken = self._mode.mode is not before
+        self._set_status(f"vim mode: {'on' if on else 'off'}",
+                         ECHO if mode_spoken else RESULT)
 
     def toggle_vim_mode(self) -> None:
         self.set_vim_mode(not getattr(self._settings, "vim_mode", True))
@@ -141,7 +150,7 @@ class ViewMixin:
         act = getattr(self, "_act_toolbar", None)   # keep the View-menu check in sync
         if act is not None and act.isChecked() != bool(on):
             act.setChecked(bool(on))
-        self._set_status(f"toolbar {'shown' if on else 'hidden'}")
+        self._set_status(f"toolbar {'shown' if on else 'hidden'}", RESULT)
 
     def toggle_toolbar(self) -> None:
         tb = getattr(self, "_toolbar", None)
@@ -160,14 +169,14 @@ class ViewMixin:
             self.apply_current_theme()           # drop the font layer from the QSS
             if getattr(self, "_model", None) is not None:
                 self.refresh_table()             # re-query cell FontRole
-            self._set_status("default font")
+            self._set_status("default font", RESULT)
             return
         paths = fontmod.fetched_paths()
         if not paths and fetch:
-            self._set_status("fetching OpenDyslexic...")
+            self._set_status("fetching OpenDyslexic...", PROGRESS)
             paths = fontmod.fetch()
         if not paths:
-            self._set_status("OpenDyslexic unavailable (offline?)")
+            self._set_status("Error: OpenDyslexic unavailable (offline?)", ERROR)
             return
         family = None
         for p in paths:
@@ -182,7 +191,7 @@ class ViewMixin:
             self.apply_current_theme()              # + console, terminal, lists
             if getattr(self, "_model", None) is not None:
                 self.refresh_table()                # cells pick up the family via FontRole
-            self._set_status(f"font: {family} (applied across the UI)")
+            self._set_status(f"font: {family} (applied across the UI)", RESULT)
 
     def toggle_dyslexic_font(self) -> None:
         self.apply_dyslexic_font(not getattr(self._settings, "dyslexic_font", False))

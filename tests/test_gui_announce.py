@@ -299,7 +299,7 @@ def test_nothing_is_spoken_until_a_call_site_opts_in(win, posted):
     win._table.setCurrentCell(3, 2)
     win._commit_cell(3, 2, "=1/0")
     win._recalculate()
-    assert posted == []
+    assert [text for _, text, _ in posted] == ["theme: nord", "recalculated"]
 
 
 def test_set_status_speaks_a_kind_that_is_spoken(win, posted):
