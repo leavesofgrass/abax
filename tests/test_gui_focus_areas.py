@@ -222,10 +222,36 @@ def test_the_add_sheet_button_is_named(rig):
 def _overlays(rig, rows=2, cols=1):
     rig.win._frozen.freeze(rows, cols)
     views = rig.win._frozen._top, rig.win._frozen._left
-    for view in views:
-        view.show()                            # as when frozen before the window shows
     rig.app.processEvents()
     return views
+
+
+def _where(rig, view, row, col):
+    """Where ``view`` draws a cell, measured from the grid's own corner."""
+    index = rig.win._model.index(row, col)
+    return view.viewport().mapTo(rig.win._table, view.visualRect(index).topLeft())
+
+
+def test_freezing_in_an_open_window_shows_the_views(rig):
+    top, left = _overlays(rig)
+    assert top.isVisible() and left.isVisible()
+
+
+def test_a_frozen_cell_is_drawn_where_the_grid_draws_it(rig):
+    top, left = _overlays(rig, rows=2, cols=1)
+    table = rig.win._table
+    def off(view, row, col):
+        """How far ``view`` draws a cell from the grid's own, in pixels."""
+        gap = _where(rig, view, row, col) - _where(rig, table, row, col)
+        return max(abs(gap.x()), abs(gap.y()))
+
+    # One pixel is the view's own border; a row is some twenty.
+    assert off(top, 1, 3) <= 1
+    assert off(left, 6, 0) <= 1
+
+    table.verticalScrollBar().setValue(60)
+    rig.app.processEvents()
+    assert off(left, 9, 0) <= 1
 
 
 def test_the_frozen_views_never_take_the_focus(rig):

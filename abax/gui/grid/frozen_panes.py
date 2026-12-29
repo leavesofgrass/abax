@@ -76,6 +76,8 @@ class FrozenPanes(QObject):
         ov.setShowGrid(self._main.showGrid())
         ov.setFont(self._main.font())
         ov.setStyleSheet("QTableView { border: 1px solid #5a6072; }")
+        # A view made after the window is on screen stays hidden until shown.
+        ov.show()
         return ov
 
     def _rebuild(self) -> None:
@@ -97,16 +99,20 @@ class FrozenPanes(QObject):
         frozen_w = sum(m.columnWidth(c) for c in range(self.cols))
         vp = m.viewport()
 
+        # The left view is as tall as the grid, so that the same scroll value
+        # puts the same row at the same height in both; a view that began
+        # under the frozen rows drew every row lower by their height. The top
+        # view is raised last and covers the corner.
+        if self._left is not None:
+            self._match_columns(self._left)
+            self._left.horizontalScrollBar().setValue(0)  # pinned to the frozen cols
+            self._left.setGeometry(left, top, frozen_w, vp.height())
+            self._left.raise_()
         if self._top is not None:
             self._match_columns(self._top)
             self._top.verticalScrollBar().setValue(0)  # pinned to the frozen rows
             self._top.setGeometry(left, top, vp.width(), frozen_h)
             self._top.raise_()
-        if self._left is not None:
-            self._match_columns(self._left)
-            self._left.horizontalScrollBar().setValue(0)  # pinned to the frozen cols
-            self._left.setGeometry(left, top + frozen_h, frozen_w, vp.height() - frozen_h)
-            self._left.raise_()
         self._scroll()
 
     def _match_columns(self, ov: QTableView) -> None:
