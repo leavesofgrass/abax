@@ -61,6 +61,22 @@ def _fmt_num(x: float) -> str:
     return f"{x:,.6g}"
 
 
+class _FormulaBar(QLineEdit):
+    """The formula bar; ``on_leave`` hears of F6 and Tab, but not of a click."""
+
+    KEYS = (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason,
+            Qt.FocusReason.ShortcutFocusReason)
+
+    def __init__(self, parent, on_leave) -> None:
+        super().__init__(parent)
+        self._on_leave = on_leave
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        super().focusOutEvent(event)
+        if event.reason() in self.KEYS:
+            self._on_leave()
+
+
 class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, SettingsMixin, QMainWindow):
     def __init__(self, settings, state=None, registry=None) -> None:
         super().__init__()
@@ -160,7 +176,8 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._name_box.returnPressed.connect(self._goto_name_box)
         formula_row.addWidget(self._name_box)
 
-        self._formula_bar = QLineEdit(self)
+        self._formula_bar = _FormulaBar(self, self._report_kept_formula)
+        self._formula_bar_known = ""   # its text when last filled in or reported
         self._formula_bar.setAccessibleName("Formula bar")
         self._formula_bar.setPlaceholderText("Enter value or =formula, press Enter")
         self._formula_bar.returnPressed.connect(self._commit_formula_bar)
@@ -920,11 +937,26 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
     def _on_current_cell_changed(self, row: int, col: int, *_prev) -> None:
         if row < 0 or col < 0:
             return
-        self._formula_bar.setText(self._doc.workbook.sheet.get_raw(row, col))
+        self._fill_formula_bar(row, col)
         self._sync_name_box(row, col)
         # Both currentChanged and selectionChanged route here so the status line
         # is consistent regardless of which Qt signal fires last.
         self._update_selection_status()
+
+    def _fill_formula_bar(self, row: int, col: int) -> None:
+        """Show the cell's own text in the formula bar."""
+        raw = self._doc.workbook.sheet.get_raw(row, col)
+        self._formula_bar_known = raw
+        self._formula_bar.setText(raw)
+
+    def _report_kept_formula(self) -> None:
+        """Say, once, that text typed in the bar is still there but not entered."""
+        text = self._formula_bar.text()
+        raw = self._doc.workbook.sheet.get_raw(
+            max(0, self._table.currentRow()), max(0, self._table.currentColumn()))
+        if text not in (raw, self._formula_bar_known):
+            self._formula_bar_known = text
+            self._set_status("Formula kept, not entered", RESULT)
 
     def _sync_name_box(self, row: int | None = None, col: int | None = None) -> None:
         """Reflect the active cell's A1 reference in the Name Box."""
@@ -1152,7 +1184,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         name = index_to_col(idx)
         self._table.selectColumn(idx)        # target the clicked column (Excel behaviour)
         menu = QMenu(self)
-        menu.addAction(make_icon("sort_asc"), f"Sort asc by column {name}",
+        menu.addAction(make_icon("sort_asc"), f"Sort ascending by column {name}",
                        lambda: self._sort_region_by(idx, False))
         menu.addAction(make_icon("sort_desc"), f"Sort descending by column {name}",
                        lambda: self._sort_region_by(idx, True))
@@ -1299,8 +1331,8 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         escape = event.key() == Qt.Key.Key_Escape
         if self._formula_bar.hasFocus():
             if escape:   # cancel, as in a cell: put the cell's own text back
-                self._formula_bar.setText(self._doc.workbook.sheet.get_raw(
-                    max(0, self._table.currentRow()), max(0, self._table.currentColumn())))
+                self._fill_formula_bar(max(0, self._table.currentRow()),
+                                       max(0, self._table.currentColumn()))
                 self._table.setFocus()
                 self._table.set_formula_refs(None)
                 event.accept()
