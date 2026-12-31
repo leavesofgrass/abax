@@ -32,9 +32,15 @@ from .._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
+from ..announce import ERROR, RESULT, Kind, announcer_for
 from ...core import archive, filesearch, fmbuttons
 from ...core import fileops as F
 from ...engine import archives as _archives
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
 
 # File extensions abax can open as a spreadsheet (mirrors the Open dialog filter);
 # used to offer the openable members when opening a file from inside an archive.
@@ -46,25 +52,33 @@ _OPENABLE_EXTS = frozenset({
 
 
 class _Pane(QWidget):
-    """One directory view: address bar, an Up button, and a file table."""
+    """One directory view: address bar, an Up button, and a file table.
 
-    def __init__(self, start_dir: str, on_active) -> None:
+    ``side`` ("Left" or "Right") is in every name, to tell the two panes apart;
+    ``say(text, kind)`` shows and speaks a message.
+    """
+
+    def __init__(self, start_dir: str, on_active, side: str, say) -> None:
         super().__init__()
         self._dir = os.path.abspath(start_dir)
         self._on_active = on_active
+        self._say = say
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
 
         bar = QHBoxLayout()
         self._up = QPushButton("Up", self)
+        self._up.setAccessibleName(f"Up, {side.lower()} pane")
         self._up.clicked.connect(self.go_up)
         self._address = QLineEdit(self._dir, self)
+        self._address.setAccessibleName(f"{side} folder")
         self._address.returnPressed.connect(self._address_entered)
         bar.addWidget(self._up)
         bar.addWidget(self._address, 1)
         layout.addLayout(bar)
 
         self._table = QTableWidget(0, 3, self)
+        self._table.setAccessibleName(f"{side} files")
         self._table.setHorizontalHeaderLabels(["Name", "Size", "Modified"])
         self._table.verticalHeader().setVisible(False)
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -92,12 +106,16 @@ class _Pane(QWidget):
         return out
 
     def set_dir(self, path: str) -> None:
-        path = os.path.abspath(path)
-        if os.path.isdir(path):
-            self._dir = path
-            self._address.setText(path)
-            self.refresh()
-            self._on_active(self)
+        asked, path = path, os.path.abspath(path)
+        if not os.path.isdir(path):
+            self._say(f"No such folder: {asked}", ERROR)
+            return
+        self._dir = path
+        self._address.setText(path)
+        self.refresh()
+        self._on_active(self)
+        self._say(f"{os.path.basename(path) or path}, "
+                  f"{_count(self._table.rowCount(), 'item')}", RESULT)
 
     def go_up(self) -> None:
         self.set_dir(os.path.dirname(self._dir.rstrip(os.sep)) or self._dir)
@@ -138,9 +156,9 @@ class _Pane(QWidget):
             return
         self._table.setRowCount(len(entries))
         for r, e in enumerate(entries):
-            name = QTableWidgetItem(("[ ] " if e.is_dir else "") + e.name)
+            name = QTableWidgetItem(e.name + (", folder" if e.is_dir else ""))
             name.setData(Qt.ItemDataRole.UserRole, e.path)
-            size = QTableWidgetItem("<dir>" if e.is_dir else F.human_size(e.size))
+            size = QTableWidgetItem("folder" if e.is_dir else F.human_size(e.size))
             mod = QTableWidgetItem(time.strftime("%Y-%m-%d %H:%M",
                                                  time.localtime(e.mtime)))
             self._table.setItem(r, 0, name)
@@ -171,8 +189,8 @@ class FileManagerDialog(QDialog):
         root = QVBoxLayout(self)
         root.addLayout(self._build_toolbars())
 
-        self.left = _Pane(start, self._set_active)
-        self.right = _Pane(start, self._set_active)
+        self.left = _Pane(start, self._set_active, "Left", self._set_status)
+        self.right = _Pane(start, self._set_active, "Right", self._set_status)
         split = QSplitter(Qt.Orientation.Horizontal, self)
         split.addWidget(self.left)
         split.addWidget(self.right)
@@ -182,9 +200,10 @@ class FileManagerDialog(QDialog):
         self._active = self.left
         root.addWidget(self._build_command_buttons())
         self._output = QPlainTextEdit(self)
+        self._output.setAccessibleName("Command output")
         self._output.setReadOnly(True)
         self._output.setMaximumHeight(110)
-        self._output.setPlaceholderText("command output")
+        self._output.setPlaceholderText("Command output")
         root.addWidget(self._output)
         self._status = QLabel("", self)
         root.addWidget(self._status)
@@ -202,20 +221,20 @@ class FileManagerDialog(QDialog):
             ("Home", self._go_home, None),
             ("F3 View", self._view, "F3"),
             ("F4 Edit", self._edit, "F4"),
-            ("F5 Copy ->", self._copy, "F5"),
-            ("F6 Move ->", self._move, "F6"),
-            ("F7 New dir", self._new_folder, "F7"),
+            ("F5 Copy", self._copy, "F5"),
+            ("F6 Move", self._move, "F6"),
+            ("F7 New folder", self._new_folder, "F7"),
             ("F8 Delete", self._delete, "F8"),
         )))
         col.addLayout(self._button_row((
-            ("/", self._go_root, None),
-            ("All", self._select_all, None),
-            ("Invert", self._invert_selection, None),
-            ("Start prog", self._start_program, None),
+            ("Root", self._go_root, None),
+            ("Select all", self._select_all, None),
+            ("Invert selection", self._invert_selection, None),
+            ("Start program", self._start_program, None),
             ("Duplicate", self._duplicate, None),
-            ("Reload", self.refresh_both, "F2"),
+            ("Reload", self._reload, "F2"),
             ("Find file", self._find, None),
-            ("Dirsize", self._dirsize, None),
+            ("Folder size", self._dirsize, None),
         )))
         col.addLayout(self._button_row((
             ("Rename", self._rename, None),
@@ -235,7 +254,9 @@ class FileManagerDialog(QDialog):
             btn.clicked.connect(slot)
             if shortcut:
                 btn.setShortcut(shortcut)
-                btn.setToolTip(f"{label.split(' ', 1)[-1]}  ({shortcut})")
+                name = label.removeprefix(shortcut).strip()
+                target = " to the other pane" if shortcut in ("F5", "F6") else ""
+                btn.setToolTip(f"{name}{target}, {shortcut}")
             bar.addWidget(btn)
             self._buttons_by_label[label] = btn
         bar.addStretch(1)
@@ -271,7 +292,7 @@ class FileManagerDialog(QDialog):
             btn.setToolTip(b.command)
             btn.clicked.connect(lambda _=False, bb=b: self._run_button(bb))
             self._cmd_layout.addWidget(btn)
-        add = QPushButton("+ Add...", self)
+        add = QPushButton("Add button...", self)
         add.setToolTip("Add a custom command button")
         add.clicked.connect(self._add_button)
         self._cmd_layout.addWidget(add)
@@ -292,7 +313,7 @@ class FileManagerDialog(QDialog):
                 {"label": label.strip(), "command": command.strip()}]
             self._persist_settings()
         self._reload_command_buttons()
-        self._set_status(f"added command button '{label.strip()}'")
+        self._set_status(f"Button '{label.strip()}' added")
 
     def _persist_settings(self) -> None:
         settings = getattr(self._win, "_settings", None)
@@ -316,8 +337,28 @@ class FileManagerDialog(QDialog):
         self.left.refresh()
         self.right.refresh()
 
-    def _set_status(self, msg: str) -> None:
-        self._status.setText(msg)
+    def _reload(self) -> None:
+        self.refresh_both()
+        self._set_status("Both panes reloaded")
+
+    def _set_status(self, msg: str, kind: Kind = RESULT) -> None:
+        announcer_for(self._win).say(msg, kind, source=self,
+                                     show=self._status.setText)
+
+    def _selection_to(self, verb: str) -> list[str]:
+        """The active pane's selection; when it is empty, says so."""
+        sel = self._active.selected_paths()
+        if not sel:
+            self._set_status(f"Nothing selected to {verb}", ERROR)
+        return sel
+
+    def _report(self, verb: str, res: F.OpResult) -> None:
+        """Say what a batch did, a failure first."""
+        if res.failed:
+            self._set_status(f"{len(res.failed)} failed, "
+                             f"{verb.lower()} {len(res.done)}", ERROR)
+        else:
+            self._set_status(f"{verb} {len(res.done)}")
 
     def _context(self) -> fmbuttons.Context:
         return fmbuttons.Context(
@@ -335,20 +376,24 @@ class FileManagerDialog(QDialog):
 
     def _select_all(self) -> None:
         self._active.select_all()
+        self._say_selected()
 
     def _invert_selection(self) -> None:
         self._active.invert_selection()
+        self._say_selected()
+
+    def _say_selected(self) -> None:
+        self._set_status(f"{len(self._active.selected_paths())} selected")
 
     def _duplicate(self) -> None:
         """Copy the active selection back into the SAME pane (Worker 'Duplicate');
         name conflicts auto-rename via fileops.unique_path."""
-        sel = self._active.selected_paths()
+        sel = self._selection_to("duplicate")
         if not sel:
-            self._set_status("nothing selected to duplicate")
             return
         res = F.copy_paths(sel, self._active.current_dir())
         self._active.refresh()
-        self._set_status("duplicated: " + res.summary())
+        self._report("Duplicated", res)
 
     def _dirsize(self) -> None:
         """Recursive size of the selection (or the active directory if nothing is
@@ -356,7 +401,8 @@ class FileManagerDialog(QDialog):
         targets = self._active.selected_paths() or [self._active.current_dir()]
         total = sum(F.tree_size(p) for p in targets)
         self._set_status(
-            f"{len(targets)} item(s): {F.human_size(total)} ({total:,} bytes)")
+            f"{F.human_size(total)} in {_count(len(targets), 'item')}, "
+            f"{total:,} bytes")
 
     def _start_program(self) -> None:
         """Run a program/command in the active directory (Worker 'Start prog').
@@ -377,13 +423,13 @@ class FileManagerDialog(QDialog):
         self._open_file_editor(read_only=False)
 
     def _open_file_editor(self, *, read_only: bool) -> None:
-        sel = self._active.selected_paths()
+        verb = "view" if read_only else "edit"
+        sel = self._selection_to(verb)
         if not sel:
-            self._set_status("select a file to " + ("view" if read_only else "edit"))
             return
         path = sel[0]
         if os.path.isdir(path):
-            self._set_status("that is a directory")
+            self._set_status(f"A folder, choose a file to {verb}", ERROR)
             return
         try:
             with open(path, encoding="utf-8", errors="replace") as fh:
@@ -397,6 +443,7 @@ class FileManagerDialog(QDialog):
         dlg.resize(760, 520)
         lay = QVBoxLayout(dlg)
         editor = QPlainTextEdit(dlg)
+        editor.setAccessibleName(f"Text of {os.path.basename(path)}")
         editor.setPlainText(text)
         editor.setReadOnly(read_only)
         lay.addWidget(editor, 1)
@@ -413,7 +460,7 @@ class FileManagerDialog(QDialog):
                     QMessageBox.warning(dlg, "Save", str(exc))
                     return
                 self._active.refresh()
-                self._set_status(f"saved {os.path.basename(path)}")
+                self._set_status(f"Saved {os.path.basename(path)}")
                 dlg.accept()
 
             save.clicked.connect(do_save)
@@ -426,28 +473,32 @@ class FileManagerDialog(QDialog):
 
     # --- operations -----------------------------------------------------
     def _copy(self) -> None:
-        dest = self._other(self._active).current_dir()
-        res = F.copy_paths(self._active.selected_paths(), dest)
+        sel = self._selection_to("copy")
+        if not sel:
+            return
+        res = F.copy_paths(sel, self._other(self._active).current_dir())
         self.refresh_both()
-        self._set_status("copied: " + res.summary())
+        self._report("Copied", res)
 
     def _move(self) -> None:
-        dest = self._other(self._active).current_dir()
-        res = F.move_paths(self._active.selected_paths(), dest)
+        sel = self._selection_to("move")
+        if not sel:
+            return
+        res = F.move_paths(sel, self._other(self._active).current_dir())
         self.refresh_both()
-        self._set_status("moved: " + res.summary())
+        self._report("Moved", res)
 
     def _delete(self) -> None:
-        paths = self._active.selected_paths()
+        paths = self._selection_to("delete")
         if not paths:
             return
         if QMessageBox.question(self, "Delete",
-                                f"Delete {len(paths)} item(s)?") \
+                                f"Delete {_count(len(paths), 'item')}?") \
                 != QMessageBox.StandardButton.Yes:
             return
         res = F.delete_paths(paths)
         self.refresh_both()
-        self._set_status("deleted: " + res.summary())
+        self._report("Deleted", res)
 
     def _new_folder(self) -> None:
         name, ok = QInputDialog.getText(self, "New folder", "Name:")
@@ -456,10 +507,12 @@ class FileManagerDialog(QDialog):
                 F.make_dir(self._active.current_dir(), name)
             except OSError as exc:
                 QMessageBox.warning(self, "New folder", str(exc))
+            else:
+                self._set_status(f"Folder {name} created")
             self._active.refresh()
 
     def _rename(self) -> None:
-        sel = self._active.selected_paths()
+        sel = self._selection_to("rename")
         if not sel:
             return
         old = os.path.basename(sel[0])
@@ -469,6 +522,8 @@ class FileManagerDialog(QDialog):
                 F.rename_path(sel[0], name)
             except OSError as exc:
                 QMessageBox.warning(self, "Rename", str(exc))
+            else:
+                self._set_status(f"Renamed to {name}")
             self._active.refresh()
 
     def _convert(self) -> None:
@@ -477,9 +532,8 @@ class FileManagerDialog(QDialog):
         self._win.show_convert(sel)
 
     def _archive(self, ext: str) -> None:
-        sel = self._active.selected_paths()
+        sel = self._selection_to("archive")
         if not sel:
-            self._set_status("nothing selected to archive")
             return
         default = os.path.join(self._active.current_dir(), "archive" + ext)
         dest, _ = QFileDialog.getSaveFileName(self, "Create archive", default)
@@ -491,10 +545,10 @@ class FileManagerDialog(QDialog):
             QMessageBox.warning(self, "Archive", str(exc))
             return
         self.refresh_both()
-        self._set_status(f"created {os.path.basename(dest)}")
+        self._set_status(f"Created {os.path.basename(dest)}")
 
     def _extract(self) -> None:
-        sel = self._active.selected_paths()
+        sel = self._selection_to("extract")
         if not sel:
             return
         dest = self._other(self._active).current_dir()
@@ -504,19 +558,22 @@ class FileManagerDialog(QDialog):
             QMessageBox.warning(self, "Extract", str(exc))
             return
         self.refresh_both()
-        self._set_status(f"extracted {len(names)} item(s) -> {dest}")
+        self._set_status(f"Extracted {_count(len(names), 'item')} to {dest}")
 
     def _open_in_archive(self) -> None:
         """List the members of the selected archive and open a supported one
         (extracted to a temp file) as a spreadsheet in the main window."""
-        sel = self._active.selected_paths()
-        if not sel or os.path.isdir(sel[0]):
-            self._set_status("select an archive (.zip / .tar.gz / .7z)")
+        sel = self._selection_to("open in archive")
+        if not sel:
             return
         path = sel[0]
+        if os.path.isdir(path):
+            self._set_status("A folder, choose a zip, tar.gz or 7z file", ERROR)
+            return
         try:
             if not _archives.is_archive(path):
-                self._set_status("not a readable archive (.7z needs abax[sevenzip])")
+                self._set_status("Not a readable archive. A 7z file needs the "
+                                 "sevenzip extra", ERROR)
                 return
             names = _archives.list_archive(path)
         except (OSError, archive.ArchiveError) as exc:
@@ -527,7 +584,7 @@ class FileManagerDialog(QDialog):
             QMessageBox.information(
                 self, "Open in archive",
                 "This archive has no files abax can open as a spreadsheet "
-                "(CSV, Excel, Parquet, ODS, JSON/.abax, …).")
+                "(CSV, Excel, Parquet, ODS, JSON, .abax and others).")
             return
         member, ok = QInputDialog.getItem(
             self, "Open in archive", f"File inside {os.path.basename(path)}:",
@@ -541,10 +598,10 @@ class FileManagerDialog(QDialog):
             return
         opener = getattr(self._win, "open_document", None)
         if opener is None:
-            self._set_status(f"extracted {member} -> {tmp}")
+            self._set_status(f"Extracted {member} to {tmp}")
             return
         opener(tmp)
-        self._set_status(f"opened {member} from {os.path.basename(path)}")
+        self._set_status(f"Opened {member} from {os.path.basename(path)}")
 
     def _find(self) -> None:
         pattern, ok = QInputDialog.getText(
@@ -563,10 +620,11 @@ class FileManagerDialog(QDialog):
         from .._qtcompat import QListWidget
 
         dlg = QDialog(self)
-        dlg.setWindowTitle(f"Find results ({len(hits)})")
+        dlg.setWindowTitle(f"Find results, {len(hits)} found")
         dlg.resize(700, 400)
         lay = QVBoxLayout(dlg)
         lst = QListWidget(dlg)
+        lst.setAccessibleName("Find results")
         for m in hits:
             label = m.path + (f":{m.line_no}: {m.line.strip()}" if m.line_no else "")
             lst.addItem(label)
@@ -595,4 +653,7 @@ class FileManagerDialog(QDialog):
         self._output.appendPlainText(f"$ {res.command}")
         if out:
             self._output.appendPlainText(out[:8000])
-        self._set_status(f"{button.label}: exit {res.returncode}")
+        if res.returncode:
+            self._set_status(f"{button.label} failed, exit {res.returncode}", ERROR)
+        else:
+            self._set_status(f"{button.label} finished")

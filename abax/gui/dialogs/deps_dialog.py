@@ -19,14 +19,19 @@ from .._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
+from ..announce import PROGRESS, RESULT, Kind, announcer_for
 from ... import autodeps
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}{'' if n == 1 else 's'}"
 
 
 class DependencyChooser(QDialog):
     def __init__(self, window=None) -> None:
         super().__init__(window)
         self._win = window
-        self.setWindowTitle("abax — optional features")
+        self.setWindowTitle("Optional features for abax")
         self.resize(560, 520)
         self._boxes: dict[str, QCheckBox] = {}
         self._build()
@@ -38,23 +43,23 @@ class DependencyChooser(QDialog):
             "<b>abax is already complete.</b> The keyboard-first spreadsheet, 600+ "
             "formula functions, statistics, calculators, and the RF tools all work "
             "right now with no extra packages.<br><br>"
-            "The features below are <b>optional</b> add-ons — each fetches a few "
+            "The features below are <b>optional</b> add-ons: each fetches a few "
             "Python packages to unlock a capability (Excel files, the data-science "
-            "stack, Jupyter…). <b>Nothing is selected by default</b>; pick only what "
-            "you want. You can reopen this any time from "
-            "<i>Tools → Install optional features</i> or <i>Preferences → System</i>, "
+            "stack, Jupyter). <b>Nothing is selected by default</b>; pick only what "
+            "you want. You can reopen this any time from the Tools menu, "
+            "<i>Install optional features</i>, or from Preferences, <i>System</i>, "
             "so adding more later is easy.<br><br>"
-            "Shortcuts:&nbsp; <b>Thin</b> — the lightweight everyday conveniences."
-            "&nbsp; <b>All</b> — everything abax can use.", self)
+            "Shortcuts: <b>Thin</b> ticks the lightweight everyday conveniences, "
+            "<b>All</b> ticks everything abax can use.", self)
         intro.setWordWrap(True)
         root.addWidget(intro)
 
         presets = QHBoxLayout()
-        thin = QPushButton("Thin  (~25 MB)", self)
-        thin.setToolTip("Everyday conveniences only — Excel, terminal, richer TUI, "
+        thin = QPushButton("Thin, about 25 MB", self)
+        thin.setToolTip("Everyday conveniences only: Excel, terminal, richer TUI, "
                         "fast settings. No data-science or Jupyter stack.")
         thin.clicked.connect(lambda: self._apply_preset("thin"))
-        allb = QPushButton("All  (~0.6 GB)", self)
+        allb = QPushButton("All, about 0.6 GB", self)
         allb.setToolTip("Everything this Python supports: the data-science / ML "
                         "stack, Parquet, Jupyter, and Bayesian modeling."
                         if autodeps.newest_python("bayes") is None else
@@ -72,12 +77,13 @@ class DependencyChooser(QDialog):
         col.setContentsMargins(4, 4, 4, 4)
         for key in autodeps.FEATURE_INFO:
             label, detail, mb = autodeps.FEATURE_INFO[key]
+            detail = detail.replace(" — ", ": ")
             present = all(autodeps.installed(mod)
                           for _pip, mod in autodeps.FEATURES.get(key, []))
-            size = "installed" if present else (f"~{mb} MB" if mb < 1000 else
-                                                f"~{mb / 1000:.1f} GB")
+            size = "installed" if present else (
+                f"about {mb} MB" if mb < 1000 else f"about {mb / 1000:.1f} GB")
             newest = None if present else autodeps.newest_python(key)
-            text = (f"{label}   ({size})" if newest is None else
+            text = (f"{label}, {size}" if newest is None else
                     f"Needs Python {newest} or older: {label}")
             cb = QCheckBox(text, self)
             cb.setToolTip(detail)
@@ -109,12 +115,18 @@ class DependencyChooser(QDialog):
         # Nothing is pre-selected: the base is complete and features are opt-in.
         # The Thin / All buttons make choosing a whole set a single click.
 
-    # --- behaviour ------------------------------------------------------
+    # --- behavior -------------------------------------------------------
+    def _say(self, text: str, kind: Kind = RESULT) -> None:
+        announcer_for(self._win).say(text, kind, source=self)
+
     def _apply_preset(self, name: str) -> None:
         chosen = set(autodeps.preset(name))
+        ticked = 0
         for key, cb in self._boxes.items():
             if cb.isEnabled():                       # don't touch already-installed
                 cb.setChecked(key in chosen)
+                ticked += cb.isChecked()
+        self._say(f"{_count(ticked, 'feature')} ticked")
 
     def selected(self) -> list[str]:
         """Feature keys currently checked (whether enabled or already installed)."""
@@ -148,10 +160,10 @@ class DependencyChooser(QDialog):
         if self._win is not None and hasattr(self._win, "_set_status"):
             if started:
                 self._win._set_status(
-                    f"installing {len(started)} optional package(s) in the "
-                    "background...")
+                    f"Installing {_count(len(started), 'package')} in the background",
+                    PROGRESS)
             else:
-                self._win._set_status("selected optional features already installed")
+                self._win._set_status("Nothing to install, all present", RESULT)
         self.accept()
         return started
 

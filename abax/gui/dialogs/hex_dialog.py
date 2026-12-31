@@ -6,9 +6,9 @@ ASCII gutter — without ever loading the whole file into memory. Only a
 screenful of rows is read per page, so multi-gigabyte files scroll in constant
 memory.
 
-Controls: "Open file…" picks a file; Prev / Next page move a screenful at a
-time; "Go to offset" jumps to a hex (``0x1F0``) or decimal byte offset. A
-status label shows the file size and the current top offset.
+Controls: "Open file..." picks a file; Previous / Next page move a screenful at
+a time; "Go to offset" jumps to a hex (``0x1F0``) or decimal byte offset. A
+status label shows, and speaks, the offsets on screen and the file size.
 
 The Qt-picker path is kept out of :meth:`load_path` / :meth:`load_bytes` so
 tests (and callers) can drive the viewer without a file dialog.
@@ -27,6 +27,7 @@ from .._qtcompat import (
     QPushButton,
     QVBoxLayout,
 )
+from ..announce import ECHO, ERROR, RESULT, Kind, announcer_for
 from ...core.hexview import HexView
 
 _WIDTH = 16  # bytes per row; matches HexView's default.
@@ -44,7 +45,12 @@ class HexDialog(QDialog):
         self.setWindowTitle("Hex viewer")
         self.resize(760, 560)
         self._build()
+        self._say("No file loaded, choose Open file", ECHO)
         self._render()
+
+    def _say(self, text: str, kind: Kind = RESULT) -> None:
+        announcer_for(self._win).say(text, kind, source=self,
+                                     show=self._status.setText)
 
     # ------------------------------------------------------------------ #
     @property
@@ -56,19 +62,20 @@ class HexDialog(QDialog):
 
         # --- top action bar ---
         bar = QHBoxLayout()
-        open_btn = QPushButton("Open file…", self)
+        open_btn = QPushButton("Open file...", self)
         open_btn.clicked.connect(self._pick_file)
         bar.addWidget(open_btn)
 
-        self._prev_btn = QPushButton("◀ Prev", self)
+        self._prev_btn = QPushButton("Previous page", self)
         self._prev_btn.clicked.connect(self.prev_page)
-        self._next_btn = QPushButton("Next ▶", self)
+        self._next_btn = QPushButton("Next page", self)
         self._next_btn.clicked.connect(self.next_page)
         bar.addWidget(self._prev_btn)
         bar.addWidget(self._next_btn)
 
         bar.addWidget(QLabel("Go to offset:", self))
         self._goto = QLineEdit(self)
+        self._goto.setAccessibleName("Go to offset")
         self._goto.setPlaceholderText("0x1F0 or 496")
         self._goto.setMaximumWidth(140)
         self._goto.returnPressed.connect(self._go_to_offset)
@@ -81,6 +88,7 @@ class HexDialog(QDialog):
 
         # --- hex dump ---
         self._dump = QPlainTextEdit(self)
+        self._dump.setAccessibleName("Hex dump")
         self._dump.setReadOnly(True)
         self._dump.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
@@ -104,21 +112,19 @@ class HexDialog(QDialog):
             view = HexView(path)
         except OSError as exc:
             self._set_view(None)
-            self._status.setText(f"Could not open file: {exc}")
+            self._say(f"Could not open file: {exc}", ERROR)
             return
-        self._adopt(view, note=f"Opened {path}")
+        self._adopt(view)
 
     def load_bytes(self, data: bytes) -> None:
         """Adopt an in-memory ``bytes`` buffer as the current view."""
-        self._adopt(HexView.from_bytes(data), note="Loaded in-memory bytes")
+        self._adopt(HexView.from_bytes(data))
 
-    def _adopt(self, view: HexView, *, note: str) -> None:
+    def _adopt(self, view: HexView) -> None:
         self._set_view(view)
         self._top = 0
         if view.size == 0:
-            self._status.setText(f"{note} — empty file (0 bytes)")
-            self._render()
-            return
+            self._say("Empty file, 0 bytes")
         self._render()
 
     def _set_view(self, view: HexView | None) -> None:
@@ -165,10 +171,9 @@ class HexDialog(QDialog):
             base = 16 if text.lower().startswith("0x") else 10
             offset = int(text, base)
         except ValueError:
-            self._status.setText(f"Not a valid offset: {text!r}")
-            return
+            offset = -1
         if offset < 0:
-            self._status.setText(f"Not a valid offset: {text!r}")
+            self._say(f"Not an offset: {text}", ERROR)
             return
         # Align down to the start of the row containing the offset.
         self._top = offset - (offset % _WIDTH)
@@ -182,8 +187,6 @@ class HexDialog(QDialog):
         self._next_btn.setEnabled(have)
         if self._view is None:
             self._dump.setPlainText("")
-            if not self._status.text():
-                self._status.setText("No file loaded — click “Open file…”.")
             return
         if self._view.size == 0:
             self._dump.setPlainText("")
@@ -193,11 +196,7 @@ class HexDialog(QDialog):
             self._view.format_rows(self._top, self._rows_per_page, width=_WIDTH)
         )
         end = min(self._top + self._page_bytes, self._view.size)
-        self._status.setText(
-            f"size {self._view.size} bytes  "
-            f"|  showing 0x{self._top:X}–0x{end:X}"
-            f"  (top offset 0x{self._top:X} / {self._top})"
-        )
+        self._say(f"Offset 0x{self._top:X} to 0x{end:X} of {self._view.size} bytes")
 
     # ------------------------------------------------------------------ #
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt override)

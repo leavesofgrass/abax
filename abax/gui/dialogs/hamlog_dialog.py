@@ -32,6 +32,7 @@ from .._qtcompat import (
     QTableWidgetItem,
     QVBoxLayout,
 )
+from ..announce import ERROR, RESULT, Kind, announcer_for
 from ...core.science import hamlog
 
 # Bands/modes offered in the pickers (editable — the combos are editable so an
@@ -41,7 +42,7 @@ _BANDS = ["160M", "80M", "60M", "40M", "30M", "20M", "17M", "15M", "12M",
 _MODES = ["SSB", "CW", "FM", "AM", "FT8", "FT4", "RTTY", "PSK31", "DATA"]
 
 _DUPE_BRUSH = QColor(255, 210, 210)   # light red for dupe rows
-_HEADERS = ["#", "Call", "Band", "Mode", "Time", "Pts", "Status"]
+_HEADERS = ["Number", "Call", "Band", "Mode", "Time", "Points", "Status"]
 
 
 def _bold(text: str) -> QLabel:
@@ -78,7 +79,7 @@ class HamLogDialog(QDialog):
         self._ruleset.setAccessibleName("Ruleset")
         self._ruleset.addItems(hamlog.available_rulesets())
         self._ruleset.setCurrentText("pota")
-        self._ruleset.currentIndexChanged.connect(self._rescore)
+        self._ruleset.currentIndexChanged.connect(self._rules_changed)
         top.addWidget(self._ruleset)
         top.addStretch(1)
         root.addLayout(top)
@@ -113,7 +114,8 @@ class HamLogDialog(QDialog):
         log_btn.clicked.connect(self._log_qso)
         btns.addWidget(log_btn)
         now_btn = QPushButton("Now", self)
-        now_btn.clicked.connect(self._refresh_time)
+        now_btn.setAccessibleName("Now, set the time")
+        now_btn.clicked.connect(self._now_pressed)
         btns.addWidget(now_btn)
         undo_btn = QPushButton("Remove last", self)
         undo_btn.clicked.connect(self._remove_last)
@@ -147,6 +149,17 @@ class HamLogDialog(QDialog):
         self._rescore()
 
     # --- helpers -----------------------------------------------------------
+
+    def _say(self, text: str, kind: Kind = RESULT) -> None:
+        announcer_for(self._win).say(text, kind, source=self)
+
+    def _rules_changed(self, _index: int) -> None:
+        self._rescore()
+        self._say(f"Score {self.score().score} under {self._ruleset.currentText()}")
+
+    def _now_pressed(self) -> None:
+        self._refresh_time()
+        self._say(f"Time {self._time.text()} UTC")
 
     def _refresh_time(self) -> None:
         self._time.setText(datetime.now(timezone.utc).strftime("%H%M"))
@@ -187,19 +200,23 @@ class HamLogDialog(QDialog):
             return
         dup = self.add_qso(entry["call"], entry["band"], entry["mode"], entry["time"])
         self._rescore()
-        if dup and hasattr(self._win, "_set_status"):
-            self._win._set_status(
-                f"DUPE: {hamlog.normalize_call(entry['call'])} already worked "
-                f"on {entry['band']} {entry['mode']}")
+        call = hamlog.normalize_call(entry["call"])
+        if dup:
+            self._say(f"Duplicate: {call} on {entry['band']} {entry['mode']}", ERROR)
+        else:
+            self._say(f"Logged {call}, score {self.score().score}")
         # Ready for the next contact.
         self._call.clear()
         self._call.setFocus()
         self._refresh_time()
 
     def _remove_last(self) -> None:
-        if self._log:
-            self._log.pop()
-            self._rescore()
+        if not self._log:
+            self._say("Nothing logged yet", ERROR)
+            return
+        call = hamlog.normalize_call(self._log.pop()["call"])
+        self._rescore()
+        self._say(f"Removed {call}, score {self.score().score}")
 
     # --- scoring / view ----------------------------------------------------
 
@@ -223,10 +240,10 @@ class HamLogDialog(QDialog):
                     item.setBackground(QBrush(_DUPE_BRUSH))
                 self._table.setItem(r, c, item)
         self._table.resizeColumnsToContents()
-        mult = f"  x{result.multipliers} mult" if result.multipliers else ""
+        mult = f", Multipliers: {result.multipliers}" if result.multipliers else ""
         self._tally.setText(
-            f"Valid QSOs: {result.qso_count}    Dupes: {result.dupe_count}    "
-            f"Points: {result.point_total}{mult}    Score: {result.score}")
+            f"Score: {result.score}, Valid QSOs: {result.qso_count}, "
+            f"Dupes: {result.dupe_count}, Points: {result.point_total}{mult}")
 
     # --- sheet hand-off ----------------------------------------------------
 
@@ -278,7 +295,4 @@ class HamLogDialog(QDialog):
         wb.active = len(wb.sheets) - 1
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        if hasattr(self._win, "_set_status"):
-            self._win._set_status(
-                f"Activation log -> sheet '{name}': {result.qso_count} QSOs, "
-                f"score {result.score}")
+        self._say(f"Log on sheet '{name}', score {result.score}")

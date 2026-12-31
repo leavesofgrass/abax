@@ -124,7 +124,7 @@ def test_duplicate_in_place(app, tree):
     dlg._duplicate()
     names = os.listdir(tree / "left")
     assert len(names) == 3                            # a.txt, b.txt, a copy
-    assert "duplicated" in dlg._status.text()
+    assert "Duplicated 1" in dlg._status.text()
 
 
 def test_dirsize_reports_bytes(app, tree):
@@ -170,7 +170,7 @@ def test_view_and_edit_file(app, tree):
 def test_function_key_shortcuts_present(app, tree):
     dlg = _dlg(app, tree / "left")
     # F5/F6/F7/F8 are live shortcuts on their buttons.
-    for label in ("F5 Copy ->", "F6 Move ->", "F7 New dir", "F8 Delete"):
+    for label in ("F5 Copy", "F6 Move", "F7 New folder", "F8 Delete"):
         assert dlg._buttons_by_label[label].shortcut().toString() != ""
 
 

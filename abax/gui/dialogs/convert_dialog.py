@@ -21,6 +21,11 @@ from .._qtcompat import (
     QPushButton,
     QVBoxLayout,
 )
+from ..announce import ERROR, RESULT, Kind, announcer_for
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}{'' if n == 1 else 's'}"
 
 
 class ConvertDialog(QDialog):
@@ -44,16 +49,19 @@ class ConvertDialog(QDialog):
 
         outer.addWidget(QLabel("Files to convert:", self))
         self._files = QListWidget(self)
+        self._files.setAccessibleName("Files to convert")
         self._files.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
         outer.addWidget(self._files, 1)
 
         row = QHBoxLayout()
-        add = QPushButton("Add files…", self)
+        add = QPushButton("Add files...", self)
         add.clicked.connect(self._add_files)
         rm = QPushButton("Remove", self)
+        rm.setAccessibleName("Remove selected files")
         rm.clicked.connect(self._remove_selected)
         clear = QPushButton("Clear", self)
-        clear.clicked.connect(self._files.clear)
+        clear.setAccessibleName("Clear the file list")
+        clear.clicked.connect(self._clear_files)
         row.addWidget(add)
         row.addWidget(rm)
         row.addWidget(clear)
@@ -63,6 +71,7 @@ class ConvertDialog(QDialog):
         fmt_row = QHBoxLayout()
         fmt_row.addWidget(QLabel("Convert to:", self))
         self._fmt = QComboBox(self)
+        self._fmt.setAccessibleName("Convert to")
         for label, ext in TABULAR_TARGETS:
             self._fmt.addItem(label, ext)
         self._fmt.insertSeparator(self._fmt.count())
@@ -74,7 +83,9 @@ class ConvertDialog(QDialog):
         dir_row = QHBoxLayout()
         dir_row.addWidget(QLabel("Output folder:", self))
         self._out_dir = QLineEdit(self)
-        browse = QPushButton("Browse…", self)
+        self._out_dir.setAccessibleName("Output folder")
+        browse = QPushButton("Browse...", self)
+        browse.setAccessibleName("Browse for the output folder")
         browse.clicked.connect(self._pick_out_dir)
         dir_row.addWidget(self._out_dir, 1)
         dir_row.addWidget(browse)
@@ -83,16 +94,17 @@ class ConvertDialog(QDialog):
         note = QLabel(
             "Tabular files (CSV, Excel, ODS, Parquet, JSON, Markdown tables) use "
             "the built-in engine. Document formats (Word, HTML, RST, LaTeX, EPUB, "
-            "PDF…) need pandoc — "
-            + ("pandoc is available." if pandoc_available()
-               else "pandoc is NOT installed (install it from Tools → Install "
-                    "optional features)."),
+            "PDF and others) need pandoc. "
+            + ("Pandoc is available." if pandoc_available()
+               else "Pandoc is not installed: get it from the Tools menu, "
+                    "Install optional features."),
             self)
         note.setWordWrap(True)
         note.setStyleSheet("color: palette(mid); font-size: 11px;")
         outer.addWidget(note)
 
         self._log = QPlainTextEdit(self)
+        self._log.setAccessibleName("Conversion results")
         self._log.setReadOnly(True)
         self._log.setPlaceholderText("Results appear here after converting.")
         outer.addWidget(self._log, 1)
@@ -110,6 +122,10 @@ class ConvertDialog(QDialog):
 
     # -- helpers -----------------------------------------------------------
 
+    def _say(self, text: str, kind: Kind = RESULT, show=None) -> None:
+        """Show ``text`` (in the main window unless ``show`` is given) and speak it."""
+        announcer_for(self._win).say(text, kind, source=self, show=show)
+
     def _paths(self) -> list[str]:
         return [self._files.item(i).text() for i in range(self._files.count())]
 
@@ -126,10 +142,21 @@ class ConvertDialog(QDialog):
             if f and f not in self._paths():
                 self._files.addItem(f)
         self._sync_out_dir()
+        if files:
+            self._say(f"{_count(self._files.count(), 'file')} to convert")
 
     def _remove_selected(self) -> None:
-        for item in self._files.selectedItems():
+        chosen = self._files.selectedItems()
+        if not chosen:
+            self._say("No file selected", ERROR)
+            return
+        for item in chosen:
             self._files.takeItem(self._files.row(item))
+        self._say(f"Removed {len(chosen)}, {self._files.count()} left")
+
+    def _clear_files(self) -> None:
+        self._files.clear()
+        self._say("File list cleared")
 
     def _pick_out_dir(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Output folder", self._out_dir.text())
@@ -141,25 +168,36 @@ class ConvertDialog(QDialog):
 
         paths = self._paths()
         if not paths:
-            self._log.setPlainText("Add some files first.")
+            self._say("No files to convert, add some first", ERROR,
+                      self._log.setPlainText)
             return
         out_dir = self._out_dir.text().strip() or os.path.dirname(paths[0])
         if not os.path.isdir(out_dir):
-            self._log.setPlainText(f"Output folder does not exist: {out_dir}")
+            self._say(f"No such output folder: {out_dir}", ERROR,
+                      self._log.setPlainText)
             return
         out_ext = self._fmt.currentData()
 
-        results = batch_convert(paths, out_dir, out_ext)
-        ok = sum(1 for _s, _d, err in results if err is None)
+        notes: dict[str, list[str]] = {}       # what each file lost on the way
+        results = batch_convert(paths, out_dir, out_ext, notes)
+        failed = sum(1 for _s, _d, err in results if err is not None)
         lines = []
         for src, dst, err in results:
             name = os.path.basename(src)
             if err is None:
-                lines.append(f"✓  {name}  →  {os.path.basename(dst)}")
+                lines.append(f"Converted: {name} to {os.path.basename(dst)}")
             else:
-                lines.append(f"✗  {name}  —  {err}")
+                lines.append(f"Failed: {name}, {err}")
+            lines += [f"Note: {note}" for note in notes.get(src, ())]
         self._log.setPlainText("\n".join(lines))
-        self._win._set_status(f"converted {ok}/{len(results)} file(s) → {out_dir}")
+        # What went wrong or was lost comes first; the list above has the details.
+        said = [f"{failed} failed"] if failed else []
+        if notes:
+            said.append(_count(sum(map(len, notes.values())), "note"))
+        said.append(f"converted {len(results) - failed} of "
+                    f"{_count(len(results), 'file')} to {out_dir}")
+        text = ", ".join(said)
+        self._say(text[0].upper() + text[1:], ERROR if failed else RESULT)
         if hasattr(self._win, "_file_manager") and self._win._file_manager is not None:
             try:
                 self._win._file_manager.refresh_both()

@@ -1,21 +1,5 @@
 # Files under abax/gui whose controls are not all named yet, one per line.
 # Finish a file, delete its line. The list must be empty before the release.
-console/pyconsole.py
-# The two terminals start a real shell, so no test builds them. PtyView takes
-# focus, paints itself and has no name. Checked by hand.
-console/ptyterminal.py
-console/terminal.py
-dialogs/border_dialog.py
-dialogs/budget_dialog.py
-dialogs/clipboard_dialog.py
-dialogs/convert_dialog.py
-dialogs/dataframe_dialog.py
-dialogs/deptrace_dialog.py
-dialogs/describe_dialog.py
-dialogs/equation_dialog.py
-dialogs/filemanager_dialog.py
-dialogs/filter_dialog.py
-dialogs/hex_dialog.py
 dialogs/macro_manager_dialog.py
 dialogs/name_manager_dialog.py
 dialogs/pivot_sidebar.py

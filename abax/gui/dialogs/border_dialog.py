@@ -23,6 +23,7 @@ from .._qtcompat import (
     QPushButton,
     QVBoxLayout,
 )
+from ..announce import RESULT, announcer_for
 
 # The border weights the core fidelity model understands (Sheet.set_cell_border).
 STYLES = ("thin", "medium", "thick")
@@ -52,6 +53,7 @@ class BorderDialog(QDialog):
         style_row = QGroupBox("Line weight", self)
         style_layout = QVBoxLayout(style_row)
         self._style = QComboBox(style_row)
+        self._style.setAccessibleName("Line weight")
         self._style.addItems(STYLES)
         self._style.setCurrentIndex(0)  # thin by default
         style_layout.addWidget(self._style)
@@ -77,9 +79,9 @@ class BorderDialog(QDialog):
         preset_layout.addWidget(self._none_btn)
         layout.addWidget(preset_row)
 
-        note = QLabel("“No borders” clears every border in the selection.", self)
-        note.setEnabled(False)  # muted caption
-        layout.addWidget(note)
+        # Says what a preset did: the ticks it changes are not where the focus is.
+        self._note = QLabel("No borders: clears the whole selection", self)
+        layout.addWidget(self._note)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
@@ -96,11 +98,17 @@ class BorderDialog(QDialog):
         self._clear = False
         for cb in self._edges.values():
             cb.setChecked(True)
+        self._say(f"All {len(self._edges)} edges ticked")
 
     def _select_none(self) -> None:
         self._clear = True
         for cb in self._edges.values():
             cb.setChecked(False)
+        self._say("No borders, OK clears the selection")
+
+    def _say(self, text: str) -> None:
+        announcer_for(self._win).say(text, RESULT, source=self,
+                                     show=self._note.setText)
 
     def border_spec(self) -> "tuple[dict[str, str], bool]":
         """``(edges_map, clear)`` — the ``{edge: style}`` map + the clear flag.

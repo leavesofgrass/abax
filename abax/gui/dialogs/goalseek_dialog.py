@@ -16,6 +16,7 @@ from .._qtcompat import (
     QPushButton,
     QVBoxLayout,
 )
+from ..announce import RESULT
 from ...core import goalseek
 from ...core.errors import FormulaError
 from ...core.reference import parse_a1, to_a1
@@ -72,7 +73,7 @@ class GoalSeekDialog(QDialog):
         self._win._doc.mark_dirty()
         self._win.refresh_table()
         self._win._set_status(
-            f"Goal Seek: {changing_ref} = {result:.6g} "
-            f"makes {target_ref} = {target:g}")
+            f"{changing_ref} is now {result:.6g}, "
+            f"so {target_ref} is {target:g}", RESULT)
         self.accept()
         return f"{result:.6g}"

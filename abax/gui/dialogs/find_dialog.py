@@ -16,6 +16,7 @@ from .._qtcompat import (
     QPushButton,
     QVBoxLayout,
 )
+from ..announce import ERROR, RESULT, Kind, announcer_for
 from ...core.search import SearchError, SearchOptions, find_all, replace_all
 
 
@@ -42,7 +43,7 @@ class FindReplaceDialog(QDialog):
         opts = QHBoxLayout()
         self._regex = QCheckBox("Regex", self)
         self._regex.setChecked(True)
-        self._case = QCheckBox("Case", self)
+        self._case = QCheckBox("Match case", self)
         self._whole = QCheckBox("Whole cell", self)
         self._formula = QCheckBox("In formulas", self)
         self._formula.setChecked(True)
@@ -93,9 +94,18 @@ class FindReplaceDialog(QDialog):
         return (f"{to_a1(r.topRow(), r.leftColumn())}:"
                 f"{to_a1(r.bottomRow(), r.rightColumn())}")
 
+    def _say(self, text: str, kind: Kind = RESULT) -> None:
+        announcer_for(self._win).say(text, kind, source=self,
+                                     show=self._status.setText)
+
     def find_next(self) -> None:
+        self._step()
+
+    def _step(self, done: str = "") -> None:
+        """Go to the next match and say where; ``done`` is what came before it."""
         pattern = self._find.text()
         if not pattern:
+            self._say("Nothing to find, type a pattern", ERROR)
             return
         scope = self._scope()
         key = (pattern, repr(self._options()), scope)
@@ -105,14 +115,15 @@ class FindReplaceDialog(QDialog):
                 self._idx = 0
                 self._last_key = key
         except SearchError as exc:
-            self._status.setText(f"bad pattern: {exc}")
+            self._say(f"Invalid pattern: {exc}", ERROR)
             return
         if not self._matches:
-            self._status.setText("no matches")
+            self._say(f"{done}No matches")
             return
-        m = self._matches[self._idx % len(self._matches)]
+        at = self._idx % len(self._matches)
+        m = self._matches[at]
         self._win._table.setCurrentCell(m.row, m.col)
-        self._status.setText(f"match {self._idx % len(self._matches) + 1} of {len(self._matches)} — {m.ref}")
+        self._say(f"{done}{m.ref}, match {at + 1} of {len(self._matches)}")
         self._idx += 1
 
     def replace_current(self) -> None:
@@ -126,21 +137,21 @@ class FindReplaceDialog(QDialog):
             replace_match(self._sheet(), m, self._find.text(), self._repl.text(),
                           self._options(), on_set=self._win._record)
         except SearchError as exc:
-            self._status.setText(f"bad pattern: {exc}")
+            self._say(f"Invalid pattern: {exc}", ERROR)
             return
         self._win._doc.mark_dirty()
         self._win.refresh_table()
         self._last_key = None  # force re-find (positions changed)
-        self.find_next()
+        self._step(f"Replaced {m.ref}. ")
 
     def replace_all(self) -> None:
         try:
             n = replace_all(self._sheet(), self._find.text(), self._repl.text(),
                             self._options(), self._scope(), on_set=self._win._record)
         except SearchError as exc:
-            self._status.setText(f"bad pattern: {exc}")
+            self._say(f"Invalid pattern: {exc}", ERROR)
             return
         self._win._doc.mark_dirty()
         self._win.refresh_table()
         self._last_key = None
-        self._status.setText(f"replaced in {n} cell(s)")
+        self._say(f"Replaced in {n} cell{'' if n == 1 else 's'}")

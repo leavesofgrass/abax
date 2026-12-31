@@ -13,6 +13,7 @@ from .._qtcompat import (
     QPushButton,
     QVBoxLayout,
 )
+from ..announce import ERROR, RESULT, Kind, announcer_for
 
 
 class ClipboardDialog(QDialog):
@@ -28,6 +29,7 @@ class ClipboardDialog(QDialog):
     def _build(self) -> None:
         layout = QVBoxLayout(self)
         self._list = QListWidget(self)
+        self._list.setAccessibleName("Copied entries")
         self._list.itemDoubleClicked.connect(lambda *_: self._paste())
         layout.addWidget(self._list)
 
@@ -47,17 +49,27 @@ class ClipboardDialog(QDialog):
     def _mgr(self):
         return self._win._clipboard
 
+    def _say(self, text: str, kind: Kind = RESULT) -> None:
+        # Through the window's status bar first, which also refreshes its
+        # saved-state label; then spoken for this dialog, which is in front.
+        self._win._set_status(text)
+        announcer_for(self._win).say(text, kind, source=self)
+
     def _reload(self) -> None:
         self._list.clear()
         for e in self._mgr().entries():
-            prefix = "📌 " if e.pinned else ""
+            prefix = "Pinned: " if e.pinned else ""
             self._list.addItem(prefix + e.label)
         if self._list.count():
             self._list.setCurrentRow(0)
 
     def _current(self):
+        """The chosen ``(index, entry)``; the entry is None, and said, if none is."""
         idx = self._list.currentRow()
-        return idx, self._mgr().get(idx)
+        entry = self._mgr().get(idx)
+        if entry is None:
+            self._say("No entry selected", ERROR)
+        return idx, entry
 
     def _paste(self) -> None:
         _, entry = self._current()
@@ -72,7 +84,7 @@ class ClipboardDialog(QDialog):
                    on_set=self._win._record)
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        self._win._set_status("pasted from history")
+        self._say("Pasted from history")
 
     def _copy(self) -> None:
         from .._qtcompat import QApplication
@@ -83,20 +95,24 @@ class ClipboardDialog(QDialog):
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(entry.text)
-        self._win._set_status("copied to system clipboard")
+        self._say("Copied to system clipboard")
 
     def _toggle_pin(self) -> None:
         idx, entry = self._current()
         if entry is not None:
-            self._mgr().pin(idx, not entry.pinned)
+            pinned = not entry.pinned
+            self._mgr().pin(idx, pinned)
             self._reload()
+            self._say("Pinned" if pinned else "Unpinned")
 
     def _remove(self) -> None:
         idx, entry = self._current()
         if entry is not None:
             self._mgr().remove(idx)
             self._reload()
+            self._say(f"Removed, {self._list.count()} left")
 
     def _clear(self) -> None:
         self._mgr().clear(keep_pinned=True)
         self._reload()
+        self._say(f"Cleared, {self._list.count()} pinned kept")

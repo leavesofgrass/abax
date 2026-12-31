@@ -43,7 +43,7 @@ def test_dialog_converts_csv_to_json(win, tmp_path):
     dlg._do_convert()
 
     assert (tmp_path / "data.json").exists()
-    assert "→" in dlg._log.toPlainText()   # a success line was reported
+    assert dlg._log.toPlainText() == "Converted: data.csv to data.json"
 
 
 def test_show_convert_prefills_paths(win, tmp_path):

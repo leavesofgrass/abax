@@ -1,13 +1,13 @@
 """Formula dependency viewer — the current cell's precedents or dependents.
 
-Reads the window's current cell and renders its dependency tree, computed by
-:mod:`abax.core.deptrace`, as box-drawing ASCII in a monospace pane. Toggle the
-**direction** (Precedents = what the cell reads; Dependents = what reads it),
-set the **depth**, and Refresh to recompute against wherever the cursor now is.
+Reads the window's current cell and lists its dependency tree, computed by
+:mod:`abax.core.deptrace`, one cell to a line: ``B1 5, level 2``. The level
+stands in for the lines of a drawn tree, which a screen reader or a Braille
+display turns into noise. Toggle the **direction** (Precedents = what the cell
+reads; Dependents = what reads it), set the **depth**, and Refresh to recompute
+against wherever the cursor now is.
 
-A blank or non-formula cell in the Precedents direction shows ``(no
-precedents)``; a cell nothing references in the Dependents direction shows ``(no
-dependents)``. Nothing here mutates the workbook.
+A cell with none says so in its first line. Nothing here mutates the workbook.
 """
 
 from __future__ import annotations
@@ -25,10 +25,22 @@ from .._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
+from ..announce import ECHO, RESULT, Kind, announcer_for
 from ...core import deptrace
 from ...core.reference import to_a1
 
 _DIRECTIONS = ("Precedents", "Dependents")
+
+
+def _lines(node, level: int = 0) -> list[str]:
+    """``node`` and all below it, parents first, each with its level in words."""
+    text = f"{node.a1} {node.raw}".rstrip()
+    if node.cyclic:
+        text += ", cycle"
+    if level:
+        text += f", level {level}"
+    return [text] + [line for child in node.children
+                     for line in _lines(child, level + 1)]
 
 
 class DepTraceDialog(QDialog):
@@ -40,7 +52,7 @@ class DepTraceDialog(QDialog):
         self.setWindowTitle("Dependency trace")
         self.resize(560, 460)
         self._build()
-        self.refresh()
+        self._show(ECHO)
 
     # ------------------------------------------------------------------ #
     def _build(self) -> None:
@@ -49,12 +61,14 @@ class DepTraceDialog(QDialog):
         bar = QHBoxLayout()
         bar.addWidget(QLabel("Direction", self))
         self._direction = QComboBox(self)
+        self._direction.setAccessibleName("Direction")
         self._direction.addItems(list(_DIRECTIONS))
         self._direction.currentIndexChanged.connect(lambda _=0: self.refresh())
         bar.addWidget(self._direction)
 
         bar.addWidget(QLabel("Depth", self))
         self._depth = QSpinBox(self)
+        self._depth.setAccessibleName("Depth, levels to follow")
         self._depth.setRange(1, 16)
         self._depth.setValue(8)
         self._depth.valueChanged.connect(lambda _=0: self.refresh())
@@ -67,6 +81,7 @@ class DepTraceDialog(QDialog):
         root.addLayout(bar)
 
         self._view = QPlainTextEdit(self)
+        self._view.setAccessibleName("Dependency list")
         self._view.setReadOnly(True)
         self._view.setFont(self._mono_font())
         self._view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
@@ -93,11 +108,11 @@ class DepTraceDialog(QDialog):
         return row, col
 
     def trace_text(self, direction: str, depth: int) -> str:
-        """Return the ASCII trace for the current cell — Qt-free logic path.
+        """Return the trace for the current cell, a line each — Qt-free logic path.
 
         ``direction`` is ``"Precedents"`` or ``"Dependents"``. Never raises; a
-        blank or non-formula cell yields the ``(no precedents)`` /
-        ``(no dependents)`` placeholder.
+        blank or non-formula cell yields ``A1 has no precedents`` (or
+        dependents), then the cell itself.
         """
         row, col = self._current_cell()
         sheet = self._win._doc.workbook.sheet
@@ -107,16 +122,26 @@ class DepTraceDialog(QDialog):
             else:
                 node = deptrace.trace_precedents(sheet, row, col, max_depth=depth)
         except Exception:  # pragma: no cover - never crash on a bad cell
-            return f"({to_a1(row, col)}: trace failed)"
+            return f"Trace of {to_a1(row, col)} failed"
 
+        lines = _lines(node)
         if not node.children:
-            noun = "dependents" if direction == "Dependents" else "precedents"
-            return f"{deptrace.render_ascii(node)}\n(no {noun})"
-        return deptrace.render_ascii(node)
+            lines.insert(0, f"{node.a1} has no {direction.lower()}")
+        return "\n".join(lines)
 
     def refresh(self) -> None:
+        self._show(RESULT)
+
+    def _show(self, kind: Kind) -> None:
         direction = self._direction.currentText()
-        depth = self._depth.value()
         row, col = self._current_cell()
-        self._view.setPlainText(self.trace_text(direction, depth))
-        self._status.setText(f"{direction} of {to_a1(row, col)}")
+        text = self.trace_text(direction, self._depth.value())
+        self._view.setPlainText(text)
+        first, *rest = text.splitlines()
+        if " has no " in first or first.endswith(" failed"):
+            said = first
+        else:
+            count = f"{len(rest)} line{'' if len(rest) == 1 else 's'}"
+            said = f"{direction} of {to_a1(row, col)}, {count}"
+        announcer_for(self._win).say(said, kind, source=self,
+                                     show=self._status.setText)

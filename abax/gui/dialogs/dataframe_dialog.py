@@ -16,6 +16,7 @@ from .._qtcompat import (
     QPushButton,
     QVBoxLayout,
 )
+from ..announce import RESULT
 from ...core import typeinfer
 from ...core.reference import index_to_col, to_a1
 
@@ -33,6 +34,7 @@ class DataFrameDialog(QDialog):
     def _build(self) -> None:
         layout = QVBoxLayout(self)
         self._view = QPlainTextEdit(self)
+        self._view.setAccessibleName("DataFrame summary")
         self._view.setReadOnly(True)
         self._view.setStyleSheet(
             "QPlainTextEdit { font-family: Consolas, monospace; font-size: 12px; }")
@@ -56,8 +58,8 @@ class DataFrameDialog(QDialog):
         except Exception:
             self._view.setPlainText(
                 "pandas is not installed yet.\n\n"
-                "It installs automatically on first GUI run — give the background "
-                "installer a minute, then reopen this viewer.")
+                "It installs by itself the first time the window opens. Give the "
+                "installer a minute, then open this viewer again.")
             self._desc_btn.setEnabled(False)
             return
 
@@ -82,7 +84,7 @@ class DataFrameDialog(QDialog):
         self._df = df
         self._anchor = (r1, max(0, c2 + 2))
 
-        out = [f"shape: {df.shape[0]} rows × {df.shape[1]} columns", "", "dtypes:",
+        out = [f"shape: {df.shape[0]} rows by {df.shape[1]} columns", "", "dtypes:",
                df.dtypes.to_string(), "", "describe():"]
         try:
             out.append(df.describe(include="all").to_string())
@@ -112,6 +114,5 @@ class DataFrameDialog(QDialog):
                                "" if val is None else str(val))
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        self._win._set_status(
-            f"describe() written at {to_a1(r0, c0)}")
+        self._win._set_status(f"Statistics written at {to_a1(r0, c0)}", RESULT)
         self.close()
