@@ -24,8 +24,6 @@ import math
 from typing import Callable, Sequence
 
 from .._qtcompat import (
-    QAccessible,
-    QAccessibleEvent,
     QColor,
     QFontMetricsF,
     QPainter,
@@ -36,6 +34,7 @@ from .._qtcompat import (
     Qt,
     QWidget,
 )
+from ..chart_access import make_described, set_description
 
 
 def nice_ticks(lo: float, hi: float, count: int = 5) -> list[float]:
@@ -68,8 +67,7 @@ class XYPlot(QWidget):
     def __init__(self, name: str, parent=None) -> None:
         super().__init__(parent)
         self.setMinimumSize(320, 220)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setAccessibleName(name)
+        make_described(self, name)
         self._data: list[tuple[float, float]] = []
         self._x_label = ""
         self._y_label = ""
@@ -112,16 +110,7 @@ class XYPlot(QWidget):
     def set_description(self, text: str) -> None:
         """Set the accessible description (and tooltip) and tell assistive
         technology it changed."""
-        if text == self.accessibleDescription():
-            return
-        self.setAccessibleDescription(text)
-        self.setToolTip(text)
-        if QAccessible is not None and QAccessibleEvent is not None:
-            try:
-                QAccessible.updateAccessibility(
-                    QAccessibleEvent(self, QAccessible.Event.DescriptionChanged))
-            except Exception:  # noqa: BLE001 — never let a11y plumbing break drawing
-                pass
+        set_description(self, text)
 
     # --- geometry -----------------------------------------------------------
 
