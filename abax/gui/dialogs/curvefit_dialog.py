@@ -20,13 +20,14 @@ from .._qtcompat import (
     QMessageBox,
     QPushButton,
 )
+from ..announce import RESULT, announcer_for
 from ...core.reference import parse_a1, parse_range, to_a1
 from ...core.science import curvefit
 
-_LINEAR = "Linear (y = a + b·x)"
-_POLY = "Polynomial (degree n)"
-_EXP = "Exponential (y = a·e^(b·x))"
-_POWER = "Power (y = a·x^b)"
+_LINEAR = "Linear, y = a + b x"
+_POLY = "Polynomial of the degree below"
+_EXP = "Exponential, y = a times e to the power b x"
+_POWER = "Power, y = a times x to the power b"
 _MODELS = [_LINEAR, _POLY, _EXP, _POWER]
 
 
@@ -98,7 +99,6 @@ class CurveFitDialog(QDialog):
             QMessageBox.warning(self, "Curve fit", str(exc))
             return
 
-        self._readout.setText(summary)
         if self._write.isChecked() and fitted is not None:
             try:
                 r0, c0 = parse_a1(self._out.text())
@@ -110,17 +110,21 @@ class CurveFitDialog(QDialog):
             self._win._doc.mark_dirty()
             self._win.refresh_table()
         self._win._set_status(summary)
+        announcer_for(self._win).say(summary, RESULT, source=self,
+                                     show=self._readout.setText)
 
     def _fit(self, model: str, xs, ys):
         """Run the chosen fit; return ``(summary_text, fitted_values)``."""
         if model == _EXP:
             a, b, r2 = curvefit.expfit(xs, ys)
             fitted = [a * math.exp(b * x) for x in xs]
-            return (f"y = {a:.6g}·e^({b:.6g}·x)    R² = {r2:.6f}", fitted)
+            return (f"R squared {r2:.6f}, y = {a:.6g} times e to the power {b:.6g} x",
+                    fitted)
         if model == _POWER:
             a, b, r2 = curvefit.powerfit(xs, ys)
             fitted = [a * (x ** b) for x in xs]
-            return (f"y = {a:.6g}·x^{b:.6g}    R² = {r2:.6f}", fitted)
+            return (f"R squared {r2:.6f}, y = {a:.6g} times x to the power {b:.6g}",
+                    fitted)
         # Linear or polynomial (both via polyfit).
         if model == _LINEAR:
             degree = 1
@@ -132,5 +136,6 @@ class CurveFitDialog(QDialog):
         coeffs, r2 = curvefit.polyfit(xs, ys, degree)
         fitted = [curvefit.polyval(coeffs, x) for x in xs]
         terms = " + ".join(
-            (f"{c:.6g}" if i == 0 else f"{c:.6g}·x^{i}") for i, c in enumerate(coeffs))
-        return (f"y = {terms}    R² = {r2:.6f}", fitted)
+            f"{c:.6g}" + ("" if i == 0 else " x" if i == 1 else f" x to the power {i}")
+            for i, c in enumerate(coeffs))
+        return (f"R squared {r2:.6f}, y = {terms}", fitted)

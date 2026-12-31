@@ -20,6 +20,7 @@ from .._qtcompat import (
     Qt,
     QVBoxLayout,
 )
+from ..announce import ERROR, RESULT, announcer_for
 from ...core.funcmeta import catalog, describe
 
 _ALL = "All functions"
@@ -32,13 +33,14 @@ class FormulaBrowser(QDialog):
         self.setWindowTitle("Formula manager")
         self.resize(680, 480)
         self._catalog = catalog()
+        self._filling = False           # the list changing by code, not by the user
         self._build()
         self._populate()
 
     def _build(self) -> None:
         root = QVBoxLayout(self)
         self._filter = QLineEdit(self)
-        self._filter.setPlaceholderText("Search functions…")
+        self._filter.setPlaceholderText("Search functions...")
         self._filter.setAccessibleName("Search functions")
         self._filter.textChanged.connect(self._populate)
         root.addWidget(self._filter)
@@ -64,7 +66,6 @@ class FormulaBrowser(QDialog):
         self._info = QLabel("", self)
         self._info.setWordWrap(True)
         self._info.setTextFormat(Qt.TextFormat.RichText)
-        self._info.setAccessibleName("Function guidance")
         self._info.setMinimumHeight(84)
         root.addWidget(self._info)
 
@@ -84,14 +85,21 @@ class FormulaBrowser(QDialog):
 
     def _populate(self, *_a) -> None:
         text = self._filter.text().upper()
+        self._filling = True
         self._list.clear()
         self._list.addItems([n for n in self._names_for_scope() if text in n])
         if self._list.count():
             self._list.setCurrentRow(0)
         else:
             self._show_info("")
+        self._filling = False
+        if not self._list.count():
+            self._info.setAccessibleName("No functions match")
+            announcer_for(self._win).say("No functions match", RESULT, source=self,
+                                         show=self._info.setText)
 
     def _show_info(self, name: str) -> None:
+        self._info.setAccessibleName("Function guidance")
         if not name:
             # No function selected: show the category's own guidance.
             cat = self._cats.currentItem().text() if self._cats.currentItem() else _ALL
@@ -106,8 +114,19 @@ class FormulaBrowser(QDialog):
         parts = [f"<b>{d['signature']}</b><br>{d['description']}"]
         if d.get("example"):
             parts.append(f"<br><code>{d['example']}</code>")
-        parts.append(f"<br><i>{d['category']}</i> — {d['category_blurb']}")
+        parts.append(f"<br><i>{d['category']}</i>: {d['category_blurb']}")
         self._info.setText("".join(parts))
+        # The label is not in the Tab order and its name replaces its text for
+        # a screen reader, so the name holds the guidance and moving speaks it.
+        plain = [f"{d['signature']}. {d['description']}"]
+        if d.get("example"):
+            plain.append(f"Example: {d['example']}")
+        plain.append(f"{d['category']}: {d['category_blurb']}")
+        said = " ".join(p if p.endswith(".") else p + "." for p in plain)
+        self._info.setAccessibleName(said)
+        if not self._filling:
+            announcer_for(self._win).say(said, RESULT, source=self, remember=False,
+                                         show=lambda _text: None)
 
     def _insert(self) -> None:
         """Insert ``NAME(`` and hand the user the formula bar to finish it.
@@ -120,11 +139,11 @@ class FormulaBrowser(QDialog):
         """
         item = self._list.currentItem()
         if item is None:
+            announcer_for(self._win).say("No function selected", ERROR, source=self)
             return
         bar = self._win._formula_bar
         self.accept()
         bar.setFocus()
         bar.setText((bar.text() or "=") + item.text() + "(")
         bar.setCursorPosition(len(bar.text()))
-        self._win._set_status(
-            f"{item.text()}( inserted — type the arguments, Enter commits to the cell")
+        self._win._set_status(f"{item.text()} inserted, type its arguments", RESULT)

@@ -14,6 +14,7 @@ from .._qtcompat import (
     QLineEdit,
     QPushButton,
 )
+from ..announce import ERROR
 from ...core.reference import index_to_col
 
 _OPS = [
@@ -24,8 +25,8 @@ _OPS = [
     ("endswith", "ends with"),
     ("gt", "greater than"),
     ("lt", "less than"),
-    ("ge", "≥"),
-    ("le", "≤"),
+    ("ge", "at least"),
+    ("le", "at most"),
     ("between", "between (a|b)"),
     ("nonblank", "is not blank"),
     ("blank", "is blank"),
@@ -58,6 +59,8 @@ class FilterDialog(QDialog):
             for code, label in _OPS:
                 op.addItem(label, code)
             val = QLineEdit(self)
+            for field, what in ((col, "Column"), (op, "Test"), (val, "Value")):
+                field.setAccessibleName(f"{what}, condition {level + 1}")
             holder = QWidget()
             lay = QHBoxLayout(holder)
             lay.setContentsMargins(0, 0, 0, 0)
@@ -81,6 +84,7 @@ class FilterDialog(QDialog):
                 preds.append((c, op.currentData(), val.text()))
         if not preds:
             self.reject()
+            self._win._set_status("No column chosen, nothing filtered", ERROR)
             return
         self._win.apply_filter(self._bounds, preds)
         self.accept()

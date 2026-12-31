@@ -22,6 +22,7 @@ from .._qtcompat import (
     QTableWidgetItem,
     QVBoxLayout,
 )
+from ..announce import ERROR, RESULT, Kind, announcer_for
 from ...core import budget as BUD
 
 
@@ -37,6 +38,7 @@ class BudgetWizard(QDialog):
     def __init__(self, window) -> None:
         super().__init__(window)
         self._win = window
+        self._filling = False           # rows changing by code, not by the user
         self.setWindowTitle("Budget setup wizard")
         self.resize(460, 460)
         root = QVBoxLayout(self)
@@ -44,18 +46,21 @@ class BudgetWizard(QDialog):
         root.addWidget(_bold("1. Monthly income"))
         row = QHBoxLayout()
         self._income = QLineEdit("3000", self)
+        self._income.setAccessibleName("Monthly income")
         row.addWidget(QLabel("Income:", self))
         row.addWidget(self._income, 1)
         self._template = QComboBox(self)
+        self._template.setAccessibleName("Category template")
         self._template.addItems(["50/30/20 rule", "Blank"])
         row.addWidget(self._template)
         apply_btn = QPushButton("Seed categories", self)
-        apply_btn.clicked.connect(self._seed)
+        apply_btn.clicked.connect(self._seed_pressed)
         row.addWidget(apply_btn)
         root.addLayout(row)
 
         root.addWidget(_bold("2. Categories and monthly amounts"))
         self._table = QTableWidget(0, 2, self)
+        self._table.setAccessibleName("Categories and monthly amounts")
         self._table.setHorizontalHeaderLabels(["Category", "Monthly amount"])
         self._table.horizontalHeader().setStretchLastSection(True)
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -65,7 +70,7 @@ class BudgetWizard(QDialog):
 
         edit = QHBoxLayout()
         add = QPushButton("Add row", self)
-        add.clicked.connect(lambda: self._add_row("", ""))
+        add.clicked.connect(self._add_pressed)
         rem = QPushButton("Remove row", self)
         rem.clicked.connect(self._remove_row)
         edit.addWidget(add)
@@ -85,8 +90,26 @@ class BudgetWizard(QDialog):
         actions.addWidget(create)
         root.addLayout(actions)
 
-        self._table.itemChanged.connect(lambda _i: self._update_summary())
+        self._table.itemChanged.connect(self._item_changed)
         self._seed()
+
+    # --- speech ---------------------------------------------------------
+    def _say(self, text: str, kind: Kind = RESULT) -> None:
+        """Speak ``text``; the summary label keeps showing the totals."""
+        announcer_for(self._win).say(text, kind, source=self, show=lambda _text: None)
+
+    def _item_changed(self, _item) -> None:
+        if not self._filling:
+            self._update_summary()
+            self._say(self._summary.text())
+
+    def _seed_pressed(self) -> None:
+        self._seed()
+        self._say(self._summary.text())
+
+    def _add_pressed(self) -> None:
+        self._add_row("", "")
+        self._say(f"Row {self._table.rowCount()} added")
 
     # --- data -----------------------------------------------------------
     def income(self) -> float:
@@ -97,15 +120,20 @@ class BudgetWizard(QDialog):
 
     def _add_row(self, name: str, amount: str) -> None:
         r = self._table.rowCount()
+        self._filling = True
         self._table.insertRow(r)
         self._table.setItem(r, 0, QTableWidgetItem(name))
         self._table.setItem(r, 1, QTableWidgetItem(amount))
+        self._filling = False
 
     def _remove_row(self) -> None:
         r = self._table.currentRow()
-        if r >= 0:
-            self._table.removeRow(r)
+        if r < 0:
+            self._say("No row selected", ERROR)
+            return
+        self._table.removeRow(r)
         self._update_summary()
+        self._say(f"Row removed. {self._summary.text()}")
 
     def _seed(self) -> None:
         self._table.setRowCount(0)
@@ -136,8 +164,8 @@ class BudgetWizard(QDialog):
     def _update_summary(self) -> None:
         total = sum(c.budgeted for c in self.categories())
         left = self.income() - total
-        self._summary.setText(f"Allocated {total:.0f} / {self.income():.0f}  "
-                              f"(unallocated {left:.0f})")
+        self._summary.setText(f"Unallocated {left:.0f}, allocated {total:.0f} "
+                              f"of {self.income():.0f}")
 
     # --- create ---------------------------------------------------------
     def _unique_name(self, base: str) -> str:
@@ -165,6 +193,6 @@ class BudgetWizard(QDialog):
         sheet.recalculate()
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        self._win._set_status(f"created budget sheet '{name}'")
+        self._win._set_status(f"Budget sheet '{name}' created", RESULT)
         self.accept()
         return name

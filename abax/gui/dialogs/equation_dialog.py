@@ -17,7 +17,9 @@ from .._qtcompat import (
     QPushButton,
     QVBoxLayout,
 )
+from ..announce import ERROR, PROGRESS, RESULT, Kind, announcer_for
 from ...core.latexmath import to_mathml, to_unicode
+from ...core.reference import to_a1
 
 
 class EquationDialog(QDialog):
@@ -33,6 +35,7 @@ class EquationDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("LaTeX:", self))
         self._latex = QLineEdit(r"x^2 + \frac{-b}{2a}", self)
+        self._latex.setAccessibleName("LaTeX equation")
         self._latex.textChanged.connect(self._update_preview)
         layout.addWidget(self._latex)
 
@@ -40,11 +43,11 @@ class EquationDialog(QDialog):
         big.setPointSize(20)
         self._preview = QLabel("", self)
         self._preview.setFont(big)
-        self._preview.setAccessibleName("Equation preview (Unicode)")
         self._preview.setStyleSheet("padding:12px;")
         layout.addWidget(self._preview)
 
         self._mathml = QPlainTextEdit(self)
+        self._mathml.setAccessibleName("MathML output")
         self._mathml.setReadOnly(True)
         self._mathml.setMaximumHeight(120)
         layout.addWidget(self._mathml)
@@ -70,12 +73,19 @@ class EquationDialog(QDialog):
             self._preview.setText(to_unicode(latex))
         except Exception as exc:  # pragma: no cover - defensive
             self._preview.setText(f"(preview error: {exc})")
+        # The name replaces the text for a screen reader, so it holds the text.
+        self._preview.setAccessibleName(f"Preview: {self._preview.text()}")
+
+    def _say(self, text: str, kind: Kind = RESULT) -> None:
+        announcer_for(self._win).say(text, kind, source=self,
+                                     show=self._status.setText)
 
     def _gen_mathml(self) -> None:
         from ...core import pandoc
 
         self._mathml.setPlainText(to_mathml(self._latex.text()))
-        self._status.setText("pandoc MathML" if pandoc.available() else "built-in MathML (no pandoc)")
+        self._say("MathML ready, made "
+                  + ("by pandoc" if pandoc.available() else "without pandoc"))
 
     def _insert(self) -> None:
         t = self._win._table
@@ -83,7 +93,7 @@ class EquationDialog(QDialog):
         self._win._doc.workbook.sheet.set_cell(row, col, to_unicode(self._latex.text()))
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        self._status.setText("inserted Unicode equation into cell")
+        self._say(f"Equation inserted in {to_a1(row, col)}")
 
     def _copy_mathml(self) -> None:
         from .._qtcompat import QApplication
@@ -93,14 +103,16 @@ class EquationDialog(QDialog):
         cb = QApplication.clipboard()
         if cb is not None:
             cb.setText(self._mathml.toPlainText())
-        self._status.setText("MathML copied to clipboard")
+        self._say("MathML copied to clipboard")
 
     def _get_pandoc(self) -> None:
         from ...core import pandoc
 
         if pandoc.available():
-            self._status.setText("pandoc already available")
+            self._say("Pandoc is already installed")
             return
-        self._status.setText("installing pandoc...")
-        ok = pandoc.ensure()
-        self._status.setText("pandoc installed" if ok else "pandoc install failed (offline?)")
+        self._say("Installing pandoc", PROGRESS)
+        if pandoc.ensure():
+            self._say("Pandoc installed")
+        else:
+            self._say("Pandoc not installed, check the network", ERROR)

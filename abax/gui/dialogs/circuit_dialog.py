@@ -28,6 +28,7 @@ from .._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
+from ..announce import ERROR, RESULT, Kind, announcer_for
 from ...core.science import circuits
 from ...core.science.engnum import fmt_eng, parse_eng
 
@@ -141,6 +142,26 @@ def compute_impedance(raw: dict) -> list[tuple[str, str]]:
     return rows
 
 
+# --- the same answers, for speech ------------------------------------------------
+
+
+def _spoken(text: str) -> str:
+    """``text`` with its signs as words: a screen reader may skip them."""
+    for sign, word in ((" ∠ ", " at "), ("°", " degrees"), ("Ω", "ohms"),
+                       ("−", "-"), ("τ", "time constants")):
+        text = text.replace(sign, word)
+    return text
+
+
+def _impedance_line(rows: list[tuple[str, str]]) -> str:
+    found = dict(rows)
+    polar = found.get("Impedance Z (polar)")
+    if polar is None:
+        return "Impedance 0 ohms"
+    lead = found["Phase angle"].partition("(")[2].rstrip(")")
+    return f"Impedance {polar}, {lead}"
+
+
 # --- UI -------------------------------------------------------------------------
 
 
@@ -148,6 +169,7 @@ class CircuitDialog(QDialog):
     def __init__(self, window) -> None:
         super().__init__(window)
         self._win = window
+        self._ready = False             # the first graphs are drawn in silence
         self.setWindowTitle("Circuit calculator")
         self.setAccessibleName("Circuit calculator")
         self.resize(900, 560)
@@ -161,6 +183,13 @@ class CircuitDialog(QDialog):
         self._build_impedance()
         self.compute_tau()
         self.compute_resonance()
+        self._ready = True
+
+    def _say(self, text: str, kind: Kind = RESULT) -> None:
+        """Speak an answer already shown on its tab."""
+        if self._ready:
+            announcer_for(self._win).say(_spoken(text), kind, source=self,
+                                         show=lambda _text: None)
 
     # --- Ohm's law ---------------------------------------------------------------
 
@@ -198,8 +227,11 @@ class CircuitDialog(QDialog):
             rows = compute_ohms({k: le.text() for k, le in self._ohm.items()})
         except ValueError as exc:
             self._ohm_out.setPlainText(f"Could not solve: {exc}")
+            self._say(f"Could not solve: {exc}", ERROR)
             return
         self._ohm_out.setPlainText(format_rows(rows))
+        self._say(", ".join(
+            f"{label.partition(' (')[0]} {value}" for label, value in rows))
 
     # --- time constant ----------------------------------------------------------
 
@@ -234,6 +266,7 @@ class CircuitDialog(QDialog):
                 "part": self._tau_part.text(), "direction": self._tau_dir.currentText()})
         except ValueError as exc:
             tab.show_error(f"Could not compute: {exc}")
+            self._say(f"Could not compute: {exc}", ERROR)
             return
         charging = self._tau_dir.currentText() == "charge"
         marks = [(n, f"{n}τ") for n in (1, 2, 3, 4, 5)]
@@ -243,6 +276,7 @@ class CircuitDialog(QDialog):
         tab.plot.set_data(res["curve"], vlines=marks[:1],
                           points=[(1.0, p1, f"{p1:.1f}% at 1τ")])
         tab.show_result(res["rows"], res["description"], res["table"])
+        self._say(f"Time constant {fmt_eng(res['tau'], 's')}")
 
     # --- resonance ----------------------------------------------------------------
 
@@ -274,6 +308,7 @@ class CircuitDialog(QDialog):
                 "l": self._res_l.text(), "c": self._res_c.text()})
         except ValueError as exc:
             tab.show_error(f"Could not compute: {exc}")
+            self._say(f"Could not compute: {exc}", ERROR)
             return
         info = res["info"]
         tab.plot.set_axes("Frequency", "% of peak", x_range=res["range"], y_range=(0.0, 100.0),
@@ -284,6 +319,7 @@ class CircuitDialog(QDialog):
                                   (info["f_high"], 100.0 / math.sqrt(2),
                                    f"BW {fmt_eng(info['bandwidth'], 'Hz')}")])
         tab.show_result(res["rows"], res["description"], res["table"])
+        self._say(f"Resonant frequency {fmt_eng(info['f0'], 'Hz')}, Q {info['q']:.4g}")
 
     # --- impedance ------------------------------------------------------------------
 
@@ -325,8 +361,10 @@ class CircuitDialog(QDialog):
             rows = compute_impedance(raw)
         except (ValueError, ZeroDivisionError) as exc:
             self._imp_out.setPlainText(f"Could not compute: {exc}")
+            self._say(f"Could not compute: {exc}", ERROR)
             return
         self._imp_out.setPlainText(format_rows(rows))
+        self._say(_impedance_line(rows))
 
     # --- shared -----------------------------------------------------------------------
 

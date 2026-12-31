@@ -21,6 +21,7 @@ from .._qtcompat import (
     QTableWidgetItem,
     QVBoxLayout,
 )
+from ..announce import ECHO, ERROR, RESULT, Kind, announcer_for
 from ...core.reference import parse_range, to_a1
 from ...core.science import descriptive
 
@@ -47,7 +48,7 @@ _LABELS = {
 
 def _fmt(val) -> str:
     if val is None:
-        return "—"
+        return "none"
     if isinstance(val, float):
         if val.is_integer():
             return str(int(val))
@@ -70,14 +71,16 @@ class DescribeDialog(QDialog):
         row = QHBoxLayout()
         r1, c1, r2, c2 = self._win._selected_bounds()
         self._in = QLineEdit(f"{to_a1(r1, c1)}:{to_a1(r2, c2)}", self)
+        self._in.setAccessibleName("Data range")
         row.addWidget(QLabel("Data (range):", self))
         row.addWidget(self._in, 1)
-        compute = QPushButton("Compute", self)
-        compute.clicked.connect(self._compute)
-        row.addWidget(compute)
+        self._compute_btn = QPushButton("Compute", self)
+        self._compute_btn.clicked.connect(lambda _=False: self._compute())
+        row.addWidget(self._compute_btn)
         layout.addLayout(row)
 
         self._table = QTableWidget(len(descriptive.FIELDS), 2, self)
+        self._table.setAccessibleName("Statistics")
         self._table.setHorizontalHeaderLabels(["Statistic", "Value"])
         self._table.verticalHeader().setVisible(False)
         self._table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -98,8 +101,9 @@ class DescribeDialog(QDialog):
         btns.addWidget(close)
         layout.addLayout(btns)
 
-        # Compute immediately for the initial selection, if any.
-        self._compute()
+        # Compute immediately for the initial selection, if any; in silence, so
+        # it does not talk over the window opening.
+        self._compute(quiet=True)
 
     def _read_values(self, rng: str) -> list:
         r1, c1, r2, c2 = parse_range(rng)
@@ -110,7 +114,7 @@ class DescribeDialog(QDialog):
             for c in range(c1, c2 + 1)
         ]
 
-    def _compute(self) -> None:
+    def _compute(self, *, quiet: bool = False) -> None:
         try:
             values = self._read_values(self._in.text())
         except (ValueError, KeyError) as exc:
@@ -121,12 +125,13 @@ class DescribeDialog(QDialog):
         for i, key in enumerate(descriptive.FIELDS):
             self._table.item(i, 1).setText(_fmt(summary[key]))
         self._to_sheet.setEnabled(summary["count"] > 0)
+        kind: Kind
         if summary["count"] == 0:
-            self._win._set_status("Descriptive Statistics: no numeric data in range")
+            text, kind = "No numbers in this range", ERROR
         else:
-            self._win._set_status(
-                f"Descriptive Statistics: n={summary['count']}, "
-                f"mean={_fmt(summary['mean'])}")
+            text, kind = (f"Mean {_fmt(summary['mean'])}, "
+                          f"count {summary['count']}"), RESULT
+        announcer_for(self._win).say(text, ECHO if quiet else kind, source=self)
 
     def _write_sheet(self) -> None:
         if not self._summary or self._summary["count"] == 0:
@@ -143,5 +148,5 @@ class DescribeDialog(QDialog):
         wb.active = len(wb.sheets) - 1
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        self._win._set_status(f"Descriptive Statistics -> sheet '{name}'")
+        self._win._set_status(f"Statistics on sheet '{name}'", RESULT)
         self.accept()
