@@ -72,6 +72,8 @@ def test_arithmetic_and_every_listed_function_still_work(expr, at_2):
 
 def test_every_allowed_name_passes_the_check():
     for name, value in graphing._SAFE_NAMES.items():
+        if name.startswith("_"):
+            continue                    # a helper the check adds; nobody can type it
         graphing.checked_code(f"{name}(x)" if callable(value) else name, ("x",))
 
 

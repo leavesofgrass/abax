@@ -36,6 +36,39 @@ class GraphError(Exception):
     """Raised when an expression cannot be compiled or safely evaluated."""
 
 
+# The largest whole number a power or a count may build, in bits. A float holds
+# about 1024; past this a result cannot be plotted, and a power of powers would
+# run for minutes building it.
+_MAX_BITS = 4096
+_MAX_COUNT = 10_000
+
+
+def _pow(base, exponent):
+    """``base ** exponent`` for an expression: real, and bounded in size.
+
+    Every ``^`` in an expression is compiled to a call of this. A whole-number
+    power too large to plot is an :class:`OverflowError` before it is built; a
+    complex result (a root of a negative number) is a :class:`ValueError`. The
+    callers already read both as "undefined here".
+    """
+    if (isinstance(base, int) and isinstance(exponent, int) and exponent > 0
+            and abs(base) > 1 and exponent * abs(base).bit_length() > _MAX_BITS):
+        raise OverflowError("number too large")
+    result = base ** exponent
+    if isinstance(result, complex):
+        raise ValueError("not a real number")
+    return result
+
+
+def _counted(function: Callable[..., int]) -> Callable[..., int]:
+    """``function`` (factorial, perm, comb), refusing counts too large to plot."""
+    def bounded(*args):
+        if any(isinstance(arg, int) and abs(arg) > _MAX_COUNT for arg in args):
+            raise OverflowError("number too large")
+        return function(*args)
+    return bounded
+
+
 # Safe names exposed to a compiled expression, in addition to its variables.
 # checked_code refuses any other name before anything is evaluated.
 _SAFE_NAMES: dict[str, object] = {
@@ -74,9 +107,11 @@ _SAFE_NAMES: dict[str, object] = {
     "cbrt": getattr(math, "cbrt", lambda v: math.copysign(abs(v) ** (1.0 / 3.0), v)),
     "xroot": lambda n, v: math.copysign(abs(v) ** (1.0 / n), v),
     "logBASE": lambda v, b: math.log(v) / math.log(b),
-    "factorial": math.factorial,
-    "perm": math.perm,
-    "comb": math.comb,
+    "factorial": _counted(math.factorial),
+    "perm": _counted(math.perm),
+    "comb": _counted(math.comb),
+    # Not a name anyone can type: checked_code refuses a leading underscore.
+    "_pow": _pow,
 }
 
 # Bit values for the eight braille dots, keyed by their standard 1-8 number.
@@ -140,7 +175,8 @@ def _refusal(tree: ast.Expression, variables: Iterable[str]) -> str:
                 text = isinstance(node.value, (str, bytes))
                 return f"not allowed: {'text' if text else node.value}"
         elif isinstance(node, ast.Name):
-            known = node.id in variables or node.id in _SAFE_NAMES
+            known = node.id in variables or (
+                node.id in _SAFE_NAMES and not node.id.startswith("_"))
             function = node.id not in variables and callable(_SAFE_NAMES.get(node.id))
             if not known:
                 return f"unknown name: {node.id}"
@@ -160,6 +196,18 @@ def _refusal(tree: ast.Expression, variables: Iterable[str]) -> str:
     return ""
 
 
+class _BoundedPowers(ast.NodeTransformer):
+    """Turn every ``a ** b`` into ``_pow(a, b)``, after the check has passed."""
+
+    def visit_BinOp(self, node: ast.BinOp) -> ast.AST:  # noqa: N802 (ast's name)
+        self.generic_visit(node)
+        if not isinstance(node.op, ast.Pow):
+            return node
+        call = ast.Call(func=ast.Name(id="_pow", ctx=ast.Load()),
+                        args=[node.left, node.right], keywords=[])
+        return ast.copy_location(call, node)
+
+
 def checked_code(expr: str, variables: Iterable[str]) -> CodeType:
     """Compile ``expr`` for ``eval``, once it is known to be only arithmetic.
 
@@ -171,7 +219,8 @@ def checked_code(expr: str, variables: Iterable[str]) -> CodeType:
         tree = ast.parse(expr.replace("^", "**"), "<expression>", "eval")
         refusal = _refusal(tree, variables)
         if not refusal:
-            return compile(tree, "<expression>", "eval")
+            bounded = ast.fix_missing_locations(_BoundedPowers().visit(tree))
+            return compile(bounded, "<expression>", "eval")
     except (SyntaxError, ValueError) as exc:
         raise GraphError(f"cannot compile {expr!r}: {exc}") from exc
     except (RecursionError, MemoryError) as exc:
