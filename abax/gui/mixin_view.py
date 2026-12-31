@@ -98,7 +98,7 @@ class ViewMixin:
         z = max(0.5, min(3.0, round(z, 1)))
         self._settings.zoom = z
         self.apply_current_theme()
-        self._set_status(f"zoom {int(z * 100)}%", RESULT)
+        self._set_status(f"zoom {round(z * 100)} percent", RESULT)
 
     def zoom_in(self) -> None:
         self._set_zoom(float(getattr(self._settings, "zoom", 1.0) or 1.0) + 0.1)
@@ -180,7 +180,7 @@ class ViewMixin:
             self._set_status("fetching OpenDyslexic...", PROGRESS)
             paths = fontmod.fetch()
         if not paths:
-            self._set_status("Error: OpenDyslexic unavailable (offline?)", ERROR)
+            self._set_status("Error: OpenDyslexic could not be fetched", ERROR)
             return
         family = None
         for p in paths:
@@ -195,7 +195,7 @@ class ViewMixin:
             self.apply_current_theme()              # + console, terminal, lists
             if getattr(self, "_model", None) is not None:
                 self.refresh_table()                # cells pick up the family via FontRole
-            self._set_status(f"font: {family} (applied across the UI)", RESULT)
+            self._set_status(f"font: {family}, in the whole window", RESULT)
 
     def toggle_dyslexic_font(self) -> None:
         self.apply_dyslexic_font(not getattr(self._settings, "dyslexic_font", False))

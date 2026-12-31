@@ -36,6 +36,7 @@ from __future__ import annotations
 import os
 
 from .announce import ERROR, RESULT
+from .mixin_document import counted
 from ..core.reference import to_a1
 
 
@@ -106,24 +107,23 @@ class MacroMixin:
         if not self._apply_exec_response(resp, "Macro"):
             return
         out = (resp.get("output") or "").strip().splitlines()
-        self._set_status(f"ran macro {name}" + (f" — {out[-1]}" if out else ""),
+        self._set_status(f"ran macro {name}" + (f", {out[-1]}" if out else ""),
                          RESULT)
 
     def _toggle_recording(self) -> None:
         on = self._recorder.toggle()
         self._update_title()
         self._set_status(
-            "recording — edit cells, then Save recorded macro"
+            "recording, edit cells, then save the macro"
             if on
-            else f"stopped — recorded {self._recorder.count} action(s)",
+            else f"recording stopped, {counted(self._recorder.count, 'action')}",
             RESULT,
         )
 
     def _start_relative_recording(self) -> None:
         self._recorder.start(relative=True)
         self._update_title()
-        self._set_status("recording (relative) — replays relative to the active cell",
-                         RESULT)
+        self._set_status("recording, relative to the active cell", RESULT)
 
     def load_macros(self) -> None:
         """Load a macro/UDF .py file into the registry so it's immediately runnable."""
@@ -145,7 +145,7 @@ class MacroMixin:
         rebuild = getattr(self, "_rebuild_macros_menu", None)
         if rebuild is not None:
             rebuild()
-        self._set_status(f"loaded macros from {path}", RESULT)
+        self._set_status(f"loaded macros from {os.path.basename(path)}", RESULT)
 
     def run_script(self) -> None:
         """Run a Python script against the workbook, in the isolated worker.
@@ -183,7 +183,7 @@ class MacroMixin:
         """Apply a finished script run. Back on the GUI thread (queued signal)."""
         if not self._apply_exec_response(resp, "Run script"):
             return
-        self._set_status(f"ran script {path}", RESULT)
+        self._set_status(f"ran script {os.path.basename(path)}", RESULT)
 
     def _save_recording(self) -> None:
         from ._qtcompat import QFileDialog
@@ -204,7 +204,7 @@ class MacroMixin:
             rebuild = getattr(self, "_rebuild_macros_menu", None)
             if rebuild is not None:
                 rebuild()
-        self._set_status(f"saved macro {saved}", RESULT)
+        self._set_status(f"saved macro {saved.name}", RESULT)
 
     def _replay_recording(self) -> None:
         if self._recorder.count == 0:
@@ -214,4 +214,4 @@ class MacroMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         where = f" at {to_a1(*self._current_cell())}" if self._recorder.relative else ""
-        self._set_status(f"replayed {self._recorder.count} action(s){where}", RESULT)
+        self._set_status(f"replayed {counted(self._recorder.count, 'action')}{where}", RESULT)

@@ -96,7 +96,7 @@ def test_iq_export(win, tmp_path, monkeypatch):
 def test_wave2_palette_wiring(win):
     actions = win._palette_actions()
     for label in ("Goal seek...", "Compare workbook...",
-                  "Export as HTML report...", "I/Q constellation -> SVG"):
+                  "Export as HTML report...", "I/Q constellation as SVG"):
         assert label in actions
 
 

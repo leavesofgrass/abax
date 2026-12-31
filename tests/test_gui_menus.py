@@ -71,7 +71,7 @@ def test_radio_is_a_tools_submenu(win):
     radio = _submenu_items(win, "Tools", "Radio")
     assert radio is not None, "Radio submenu missing from Tools"
     for label in ("RF toolkit...", "Smith chart...", "Antenna pattern...",
-                  "RF reference (bands / CTCSS)...", "I/Q constellation -> SVG",
+                  "RF reference (bands / CTCSS)...", "I/Q constellation as SVG",
                   "Solve NEC deck (PyNEC)..."):
         assert label in radio, label
 

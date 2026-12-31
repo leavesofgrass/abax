@@ -15,6 +15,11 @@ from .announce import ERROR, RESULT
 from ..core.reference import index_to_col, to_a1
 
 
+def counted(n: int, one: str, many: str = "") -> str:
+    """``n`` with its noun: "1 row", "3 rows". ``many`` is for odd plurals."""
+    return f"{n:,} {one if n == 1 else many or one + 's'}"
+
+
 class DocumentMixin:
     # --- table <-> sheet sync --------------------------------------------
 
@@ -122,7 +127,7 @@ class DocumentMixin:
         self.refresh_table()
         self._refresh_undo_history()
         self._table.setCurrentCell(r1, c1)  # land the cursor on the anchor
-        self._set_status(f"merged {to_a1(r1, c1)}:{to_a1(r2, c2)}", RESULT)
+        self._set_status(f"merged {to_a1(r1, c1)} to {to_a1(r2, c2)}", RESULT)
 
     def unmerge_selection(self) -> None:
         """Unmerge every merge region touched by the selection (one checkpoint)."""
@@ -144,7 +149,7 @@ class DocumentMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         self._refresh_undo_history()
-        self._set_status(f"unmerged {len(regions)} region(s)", RESULT)
+        self._set_status(f"unmerged {counted(len(regions), 'region')}", RESULT)
 
     # --- cell borders ----------------------------------------------------
 
@@ -184,7 +189,7 @@ class DocumentMixin:
         self.refresh_table()
         self._refresh_undo_history()
         verb = "cleared" if clear else "set"
-        self._set_status(f"{verb} borders on {len(cells)} cell(s)", RESULT)
+        self._set_status(f"{verb} borders on {counted(len(cells), 'cell')}", RESULT)
 
     # --- speak-on-move (accessibility) -----------------------------------
 
@@ -271,7 +276,7 @@ class DocumentMixin:
         if shown is None:
             return
         self._active_filter = (bounds, predicates)   # remember so it survives refresh
-        self._set_status(f"filter: {shown} rows shown", RESULT)
+        self._set_status(f"{counted(shown, 'row')} shown by the filter", RESULT)
 
     def _run_filter(self, bounds, predicates) -> "int | None":
         from ..core import sortfilter
@@ -311,7 +316,7 @@ class DocumentMixin:
         try:
             target = parse_target(text)
         except NavError:
-            self._set_status(f"Error: can't parse target: {text}", ERROR)
+            self._set_status(f"Error: not a cell or range: {text}", ERROR)
             return
         if len(target) == 2:
             self._table.setCurrentCell(target[0], target[1])
@@ -343,7 +348,7 @@ class DocumentMixin:
         self._doc.workbook.invalidate_caches()
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status(f"named {name.strip()} = {target}", RESULT)
+        self._set_status(f"named {name.strip()}, {target.replace(':', ' to ')}", RESULT)
 
     def show_name_manager(self) -> None:
         from .dialogs.name_manager_dialog import NameManagerDialog
@@ -410,16 +415,16 @@ class DocumentMixin:
         sheet = self._doc.workbook.sheet
         turn_on = any(
             not getattr(sheet.cell_styles.get(k, CellStyle()), field) for k in cells)
-        self._set_style(cells, f"{'set' if turn_on else 'unset'} {field}", **{field: turn_on})
+        self._set_style(cells, f"{field} {'on' if turn_on else 'off'}", **{field: turn_on})
 
     def set_alignment(self, align: str) -> None:
         self._set_style(self._selection_cells(), f"align {align}", align=align)
 
     def pick_text_color(self) -> None:
-        self._pick_color("text_color", "text colour")
+        self._pick_color("text_color", "text color")
 
     def pick_fill_color(self) -> None:
-        self._pick_color("bg_color", "fill colour")
+        self._pick_color("bg_color", "fill color")
 
     def _pick_color(self, field: str, label: str) -> None:
         from ._qtcompat import QColorDialog
@@ -468,7 +473,7 @@ class DocumentMixin:
         """
         picked = getattr(self, "_picked_format", None)
         if picked is None:
-            self._set_status("no format picked — copy a format first", RESULT)
+            self._set_status("Error: copy a format first", ERROR)
             return
         style, fmt = picked
         cells = self._selection_cells()
@@ -486,7 +491,7 @@ class DocumentMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         self._refresh_undo_history()
-        self._set_status(f"pasted format to {len(cells)} cell(s)", RESULT)
+        self._set_status(f"pasted format to {counted(len(cells), 'cell')}", RESULT)
 
     def show_precedents(self) -> None:
         """Highlight the cells the selected formula reads from (its precedents)."""
@@ -498,11 +503,10 @@ class DocumentMixin:
         try:
             cells = precedents.precedent_cells(raw)
         except precedents.PrecedentError as exc:
-            self._set_status(f"Error: precedents: {exc}", ERROR)
+            self._set_status(f"Error: precedents not shown: {exc}", ERROR)
             return
         if not cells:
-            self._set_status(
-                "no precedents — the cell isn't a formula with references", RESULT)
+            self._set_status("no precedents, no cell is referred to", RESULT)
             return
         table = self._table
         table.clearSelection()
@@ -511,7 +515,7 @@ class DocumentMixin:
             if 0 <= pr < nr and 0 <= pc < nc:
                 table.setRangeSelected(QTableWidgetSelectionRange(pr, pc, pr, pc), True)
         self._set_status(
-            f"{len(cells)} precedent cell(s) of {to_a1(r, c)} highlighted", RESULT)
+            f"{counted(len(cells), 'precedent')} of {to_a1(r, c)} highlighted", RESULT)
 
     def _selected_bounds(self) -> tuple[int, int, int, int]:
         ranges = self._table.selectedRanges()
@@ -524,7 +528,8 @@ class DocumentMixin:
 
     def copy_selection(self) -> None:
         self._copy_to_clip()
-        self._set_status(f"copied {self._clip.nrows}x{self._clip.ncols}", RESULT)
+        self._set_status(f"copied {counted(self._clip.nrows, 'row')}, "
+                         f"{counted(self._clip.ncols, 'column')}", RESULT)
 
     def _copy_to_clip(self) -> None:
         """Copy the selection without a message, so a cut reports only the cut."""
@@ -726,10 +731,11 @@ class DocumentMixin:
             line = r1 if above else r2 + 1
         else:
             count, line = 1, at
-        self._doc.checkpoint(f"insert {count} row(s)")
+        self._doc.checkpoint(f"insert {counted(count, 'row')}")
         self._doc.workbook.sheet.insert_rows(line, count)
         self._after_structure(
-            f"Inserted {count} row(s) at row {line + 1}", rows=(line, line + count - 1))
+            f"inserted {counted(count, 'row')} at row {line + 1}",
+            rows=(line, line + count - 1))
 
     def insert_column(self, left: bool = True, at: int | None = None) -> None:
         _r1, c1, _r2, c2 = self._selected_bounds()
@@ -738,10 +744,10 @@ class DocumentMixin:
             line = c1 if left else c2 + 1
         else:
             count, line = 1, at
-        self._doc.checkpoint(f"insert {count} column(s)")
+        self._doc.checkpoint(f"insert {counted(count, 'column')}")
         self._doc.workbook.sheet.insert_cols(line, count)
         self._after_structure(
-            f"Inserted {count} column(s) at {index_to_col(line)}",
+            f"inserted {counted(count, 'column')} at {index_to_col(line)}",
             cols=(line, line + count - 1))
 
     def append_row(self) -> None:
@@ -807,16 +813,16 @@ class DocumentMixin:
     def delete_row(self, at: int | None = None) -> None:
         r1, _c1, r2, _c2 = self._selected_bounds()
         line, count = (r1, r2 - r1 + 1) if at is None else (at, 1)
-        self._doc.checkpoint(f"delete {count} row(s)")
+        self._doc.checkpoint(f"delete {counted(count, 'row')}")
         self._doc.workbook.sheet.delete_rows(line, count)
-        self._after_structure(f"Deleted {count} row(s)", rows=(line, line))
+        self._after_structure(f"deleted {counted(count, 'row')}", rows=(line, line))
 
     def delete_column(self, at: int | None = None) -> None:
         _r1, c1, _r2, c2 = self._selected_bounds()
         line, count = (c1, c2 - c1 + 1) if at is None else (at, 1)
-        self._doc.checkpoint(f"delete {count} column(s)")
+        self._doc.checkpoint(f"delete {counted(count, 'column')}")
         self._doc.workbook.sheet.delete_cols(line, count)
-        self._after_structure(f"Deleted {count} column(s)", cols=(line, line))
+        self._after_structure(f"deleted {counted(count, 'column')}", cols=(line, line))
 
     def _after_structure(self, message: str, rows=None, cols=None) -> None:
         """Refresh after a row/column change, then announce it and highlight +
@@ -923,7 +929,7 @@ class DocumentMixin:
         wb.active = (wb.active + delta) % len(wb.sheets)
         self.refresh_table()
         self._update_title()
-        self._set_status(f"sheet: {wb.sheet.name} ({wb.active + 1}/{len(wb.sheets)})", RESULT)
+        self._set_status(f"sheet: {wb.sheet.name}, {wb.active + 1} of {len(wb.sheets)}", RESULT)
 
     def rename_sheet(self) -> None:
         from ._qtcompat import QInputDialog
