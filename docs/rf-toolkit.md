@@ -577,6 +577,20 @@ The graphs also:
 The circuit and exposure graphs also show their data as a table, with *Data →
 new sheet*.
 
+The pictures can be explored with the keyboard. Each move is spoken, and a held
+key speaks once, when it stops.
+
+- **Antenna pattern plots:** Left and Right arrows move 5 degrees, Up and Down
+  move 1. `Home` goes to 0, `End` to the last bearing, and `P` to the peak.
+  The description gives the peak, the weakest direction and the width within
+  3 dB of the peak.
+- **Smith chart:** the arrow keys step along the drawn match, and `Home` and
+  `End` go to the first and last step. Each step gives the part, the impedance
+  and the VSWR.
+
+In the RF exposure dialog, pressing the compute button announces the result, or
+the error.
+
 Exported SVGs have `role="img"`, a `<title>` and a `<desc>` describing the
 plot, so they stay accessible in a web page or document. This covers:
 - *Smith chart → SVG*

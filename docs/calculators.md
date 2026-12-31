@@ -44,6 +44,20 @@ focus, so digits, operators, `Enter`, and `Backspace` go straight to it. You can
 also click the keys with the mouse. Below the faceplate are the
 **⭱ Get from cell** / **Send to cell ⭳** interop buttons and a **Hide ▾** button.
 
+## Speech and screen readers
+
+The calculators speak through the window's announcements.
+
+- A finished calculation is spoken. So are errors and mode changes. Typing
+  digits and pressing shift keys is silent.
+- `Space` on the faceplate, or the **Read display** button, reads the display at
+  any announcement level. On a graphing model it reads the screen.
+- Each painted key has a named button that a screen reader can find and press.
+  `Tab` skips these buttons.
+- HP messages are spoken in words. For example, a key the on-screen model does
+  not support starts with "Not available" or "Console only". The messages
+  quoted below are what the display shows.
+
 ## RPN calculators (HP Voyager: 12C, 15C, 16C)
 
 The three HP models are Reverse Polish Notation calculators with the classic

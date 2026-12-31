@@ -41,6 +41,25 @@ Remove every rule on the sheet with *Format → Clear conditional formats*.
 - Rules render in the **GUI** (true cell colours) and in the **TUI** (a
   nearest-ANSI approximation of the fill).
 
+## Rules in words
+
+Color is never the only sign of a match. A screen reader hears the rules that
+match the current cell as part of its description, for example "format:
+greater than 100". After you add a rule, the window says "Format added:" and
+the rule in words.
+
+The dialog refuses a range it cannot read ("Not a range: ...") or a missing
+value ("No value entered", "No second value entered"), and says so.
+
+A new color scale runs from blue (low) through a light middle to orange (high).
+You can pick other colors.
+
+## Rules from Excel
+
+When an `.xlsx` file is opened, rules that abax cannot express are left out,
+including comparisons against another cell. A note lists them. See
+[file formats](file-formats.md).
+
 ## Rule reference
 
 | Condition | Highlights… | You provide |
@@ -99,10 +118,10 @@ cells. Rankings and averages are computed over the numeric cells in the range.
 ### Colour scales (heat-maps)
 
 - **Two-colour heat-map** — range `E2:E200`, *2-colour scale*, min = white,
-  max = green; every value is shaded on the gradient between its column's
+  max = blue; every value is shaded on the gradient between its column's
   smallest and largest number.
 - **Diverging three-colour** — range `E2:E200`, *3-colour scale*, min = blue,
-  midpoint = white, max = red — ideal for values that are meaningfully high or
+  midpoint = white, max = orange. It suits values that are meaningfully high or
   low around a centre.
 
 ## CSS styling
