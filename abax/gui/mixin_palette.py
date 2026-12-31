@@ -174,6 +174,8 @@ class PaletteMixin:
             "Graph...": self.show_graph,
             "Business chart (waterfall / sunburst / treemap / sparkline)...": self.show_business_chart,
             "Insert embedded chart (on sheet)...": self.show_insert_chart,
+            "Next chart": self.focus_next_chart,
+            "File notes...": self.show_file_notes,
             "Formula dependency trace...": self.show_deptrace,
             "Hex viewer...": self.show_hex_viewer,
             "Manage macros...": self.show_macro_manager,

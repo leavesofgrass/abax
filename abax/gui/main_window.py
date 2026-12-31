@@ -397,6 +397,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._act(m_file, "Export as &HTML report...", self.export_html_report)
         self._act(m_file, "&Print...", self._print_workbook, "Ctrl+P")
         self._act(m_file, "Export &PDF...", self._export_pdf)
+        self._act(m_file, "File no&tes...", self.show_file_notes)
         m_file.addSeparator()
         self._act(m_file, "&Quit", self.close, "Ctrl+Q")
 
@@ -488,6 +489,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._reg_icon(self._act(m_insert, "C&hart / graph...", self.show_graph), "graph")
         self._act(m_insert, "&Business chart (waterfall / treemap / ...)...", self.show_business_chart)
         self._act(m_insert, "E&mbedded chart (on sheet)...", self.show_insert_chart)
+        self._act(m_insert, "&Next chart", self.focus_next_chart)
         self._act(m_insert, "Export chart as &SVG...", self.export_chart_svg)
 
         # --- Format (font - alignment - number - theme) -------------------
