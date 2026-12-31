@@ -73,7 +73,12 @@ class _TimelineCanvas(QWidget):
         self._drag_orig_lane: str | None = None
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setAccessibleName("Timeline canvas")
+        self.setAccessibleName("Timeline chart")
+        self.setAccessibleDescription(
+            "Visual only. A picture of task bars against dates, grouped in "
+            "lanes. Tasks move between lanes by mouse only; the keyboard "
+            "cannot read or change them yet. "
+            "Read and edit the tasks in the project's sheet.")
 
     # ── coordinate helpers ────────────────────────────────────────────
 

@@ -30,6 +30,9 @@ from abax.gui._qtcompat import (
     QWidget,
     pyqtSignal,
 )
+from abax.gui.announce import RESULT, announcer_for
+
+from .common import main_window_of
 
 __all__ = [
     "CalendarView",
@@ -77,19 +80,47 @@ class DayCell(QWidget):
         self.setAcceptDrops(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
-        if day_date is not None:
-            self.setAccessibleName(f"Day {day_date.isoformat()}")
-        else:
+        self._span_highlight = False
+        self._describe()
+
+    def _describe(self) -> None:
+        """Put what the cell paints into its accessible name and description."""
+        if self.day_date is None:
             self.setAccessibleName("Empty cell")
+            self.setAccessibleDescription("Not a day.")
+            return
+        count = len(self.tasks)
+        name = f"{self.day_date.isoformat()} {calendar.day_name[self.day_date.weekday()]}"
+        if count:
+            name += f", {count} task{'' if count == 1 else 's'}"
+        self.setAccessibleName(name)
+
+        titles = [t.title + (", milestone" if t.milestone else "") for t in self.tasks]
+        parts = ["; ".join(titles) + "." if titles else "No tasks due."]
+        if self.day_date == date.today():
+            parts.append("Today.")
+        if self._span_highlight:
+            parts.append("Between a task's start and due dates.")
+        if not self.in_month:
+            parts.append("Outside this month.")
+        self.setAccessibleDescription(" ".join(parts))
 
     # -- Tasks ----------------------------------------------------------
 
     def setTasks(self, tasks: list[Task]) -> None:
         self.tasks = list(tasks)
+        self._describe()
         self.update()
 
     def addTask(self, task: Task) -> None:
         self.tasks.append(task)
+        self._describe()
+        self.update()
+
+    def setSpanHighlight(self, on: bool) -> None:
+        """Shade the day as part of a task that runs over several days."""
+        self._span_highlight = on
+        self._describe()
         self.update()
 
     # -- Painting -------------------------------------------------------
@@ -110,8 +141,8 @@ class DayCell(QWidget):
             painter.setPen(pen)
             painter.drawRect(rect.adjusted(1, 1, -1, -1))
 
-        # Span background (set externally by CalendarView)
-        if getattr(self, "_span_highlight", False):
+        # Span background (set by CalendarView)
+        if self._span_highlight:
             painter.fillRect(rect.adjusted(2, 2, -2, -2), QBrush(_SPAN_BG))
 
         # Cell border
@@ -342,7 +373,6 @@ class CalendarView(QWidget):
         self._month_label.setText(
             f"{calendar.month_name[self._month]} {self._year}"
         )
-        self._month_label.setAccessibleName("Current month")
 
         self._next_btn = QPushButton("▶")
         self._next_btn.setFixedSize(28, 28)
@@ -409,7 +439,7 @@ class CalendarView(QWidget):
                 in_month = day_date.month == self._month
                 cell = DayCell(day_date, in_month, parent=self)
                 cell.setTasks(day_tasks.get(day_date, []))
-                cell._span_highlight = day_date in span_dates
+                cell.setSpanHighlight(day_date in span_dates)
 
                 # Wire signals
                 cell.taskDropped.connect(self._on_task_dropped)
@@ -429,12 +459,19 @@ class CalendarView(QWidget):
             self.setDate(self._year - 1, 12)
         else:
             self.setDate(self._year, self._month - 1)
+        self._say_month()
 
     def _go_next(self) -> None:
         if self._month == 12:
             self.setDate(self._year + 1, 1)
         else:
             self.setDate(self._year, self._month + 1)
+        self._say_month()
+
+    def _say_month(self) -> None:
+        announcer_for(main_window_of(self)).say(
+            self._month_label.text(), RESULT, source=self,
+            show=self._month_label.setText)
 
     # -- Drag-and-drop handling -----------------------------------------
 

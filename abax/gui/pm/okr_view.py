@@ -6,13 +6,14 @@ from dataclasses import dataclass
 
 from abax.gui._qtcompat import (
     QLabel,
-    QProgressBar,
     Qt,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
+
+from .common import set_progress_cell
 
 
 # ---- lightweight contract types (duplicated for import-safety) -----------
@@ -61,6 +62,7 @@ class OkrView(QWidget):
         layout.addWidget(header)
 
         self._table = QTableWidget(0, len(self._HEADERS))
+        self._table.setAccessibleName("Objectives and key results")
         self._table.setHorizontalHeaderLabels(self._HEADERS)
         self._table.setEditTriggers(
             QTableWidget.EditTrigger.NoEditTriggers,
@@ -95,13 +97,13 @@ class OkrView(QWidget):
             font = obj_item.font()
             font.setBold(True)
             obj_item.setFont(font)
+            obj_item.setData(Qt.ItemDataRole.AccessibleTextRole,
+                             f"Objective: {obj.objective}")
             self._table.setItem(obj_row, self._COL_NAME, obj_item)
 
             # Progress bar for objective aggregate
-            bar = QProgressBar()
-            bar.setRange(0, 100)
-            bar.setValue(int(avg_pct))
-            self._table.setCellWidget(obj_row, self._COL_PROGRESS, bar)
+            set_progress_cell(self._table, obj_row, self._COL_PROGRESS,
+                              avg_pct, obj.objective)
 
             # Linked task count (tags matching "okr:<objective_id>")
             obj_id = obj.objective.lower().replace(" ", "_")
@@ -126,6 +128,8 @@ class OkrView(QWidget):
                 self._table.insertRow(kr_row)
 
                 name_item = QTableWidgetItem(f"    {kr.name}")
+                name_item.setData(Qt.ItemDataRole.AccessibleTextRole,
+                                  f"Key result: {kr.name}")
                 self._table.setItem(kr_row, self._COL_NAME, name_item)
 
                 target_item = QTableWidgetItem(f"{kr.target:g}")
@@ -147,8 +151,5 @@ class OkrView(QWidget):
                 )
                 self._table.setItem(kr_row, self._COL_CURRENT, cur_item)
 
-                pct = _kr_progress(kr)
-                kr_bar = QProgressBar()
-                kr_bar.setRange(0, 100)
-                kr_bar.setValue(int(pct))
-                self._table.setCellWidget(kr_row, self._COL_PROGRESS, kr_bar)
+                set_progress_cell(self._table, kr_row, self._COL_PROGRESS,
+                                  _kr_progress(kr), kr.name)

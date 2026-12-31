@@ -14,7 +14,6 @@ from abax.gui._qtcompat import (
     QFont,
     QHBoxLayout,
     QLabel,
-    QProgressBar,
     QPushButton,
     Qt,
     QTableWidget,
@@ -23,6 +22,8 @@ from abax.gui._qtcompat import (
     QWidget,
     pyqtSignal,
 )
+
+from .common import set_progress_cell
 
 if TYPE_CHECKING:
     from abax.core.pm.projects import Project
@@ -106,6 +107,7 @@ class _KpiTile(QWidget):
 
     def setValue(self, text: str) -> None:  # noqa: N802 — Qt naming
         self._value_label.setText(text)
+        self._value_label.setAccessibleName(f"{self._title_label.text()}: {text}")
 
 
 # ---------------------------------------------------------------------------
@@ -141,6 +143,7 @@ class DashboardView(QWidget):
 
         # -- Project health table -------------------------------------------
         self._table = QTableWidget()
+        self._table.setAccessibleName("Project health")
         self._table.setColumnCount(5)
         self._table.setHorizontalHeaderLabels([
             "Project", "Progress", "Health", "Overdue", "Tasks",
@@ -207,11 +210,8 @@ class DashboardView(QWidget):
             )
 
             # Progress bar cell
-            pbar = QProgressBar()
-            pbar.setRange(0, 100)
             proj_pct = _progress(tasks) if tasks else 0.0
-            pbar.setValue(int(proj_pct))
-            self._table.setCellWidget(row_idx, 1, pbar)
+            set_progress_cell(self._table, row_idx, 1, proj_pct, proj.name)
 
             # Health
             h = _health(tasks, self._today)
@@ -245,8 +245,7 @@ class DashboardView(QWidget):
         if upcoming:
             lines = []
             for ms_date, ms_name, proj_name in upcoming:
-                date_str = f" ({ms_date})" if ms_date else ""
-                lines.append(f"- {ms_name}{date_str}  [{proj_name}]")
+                lines.append(", ".join(x for x in (ms_name, ms_date, proj_name) if x))
             self._ms_list.setText("\n".join(lines))
         else:
             self._ms_list.setText("No upcoming milestones.")

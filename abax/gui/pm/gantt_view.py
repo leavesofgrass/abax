@@ -83,7 +83,12 @@ class _GanttCanvas(QWidget):
         self._drag_od: date | None = None
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setAccessibleName("Gantt chart canvas")
+        self.setAccessibleName("Gantt chart")
+        self.setAccessibleDescription(
+            "Visual only. A picture of task bars against dates. "
+            "Bars move and resize by mouse only; the keyboard cannot read or "
+            "change them yet. Critical tasks are shown by color only for now. "
+            "Read and edit the tasks in the project's sheet.")
 
     # ── coordinate helpers ────────────────────────────────────────────
 

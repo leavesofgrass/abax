@@ -92,7 +92,13 @@ class _RoadmapCanvas(QWidget):
         self._voff = 0
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setAccessibleName("Roadmap canvas")
+        self.setAccessibleName("Roadmap chart")
+        self.setAccessibleDescription(
+            "Visual only. A picture of every project's tasks and milestones "
+            "against dates. The arrow keys only scroll the picture; the "
+            "keyboard cannot read it yet. Critical tasks are shown by color "
+            "only for now. Read the tasks in each project's sheet, and the "
+            "milestones in the Dashboard view.")
 
     # -- coordinate helpers ---------------------------------------------------
 

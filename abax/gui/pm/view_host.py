@@ -55,6 +55,7 @@ class PMViewHost(QDockWidget):
         toolbar = QHBoxLayout()
         toolbar.addWidget(QLabel("Project:"))
         self._project_combo = QComboBox()
+        self._project_combo.setAccessibleName("Project")
         self._project_combo.setMinimumWidth(140)
         self._project_combo.currentIndexChanged.connect(self._on_project_changed)
         toolbar.addWidget(self._project_combo)
@@ -66,6 +67,7 @@ class PMViewHost(QDockWidget):
         layout.addLayout(toolbar)
 
         self._tabs = QTabWidget()
+        self._tabs.setAccessibleName("Project views")
         layout.addWidget(self._tabs)
 
         self.setWidget(container)
@@ -74,7 +76,7 @@ class PMViewHost(QDockWidget):
         self._tabs.currentChanged.connect(self._on_tab_changed)
 
         for key, label in _VIEW_DEFS:
-            placeholder = QLabel(f"({label} view — select a project)")
+            placeholder = QLabel(f"{label} view: choose a project")
             placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._tabs.addTab(placeholder, label)
 
