@@ -1,45 +1,107 @@
 """Function grapher — HP-48 flavored, painted with QPainter (no matplotlib).
 
-Plot a math expression of ``x`` over a range, or plot the selected column of the
-grid as a series. Backed by :mod:`abax.core.graphing`.
+Plot a math expression of ``x`` over a range, or plot the selected cells of the
+grid in one of several ways. Backed by :mod:`abax.core.graphing`.
+
+Every plot says its result in words. The canvas takes the focus and carries the
+same summary, and "Chart data" (or Enter on the canvas) opens the description
+and the numbers behind it.
 """
 
 from __future__ import annotations
 
+import math
+from pathlib import Path
+from typing import NamedTuple
+
+from .chart_data_dialog import open_chart_data
 from .._qtcompat import (
     QColor,
     QDialog,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPainter,
+    QPainterPath,
     QPen,
     QPointF,
     QPushButton,
+    QRectF,
     Qt,
     QVBoxLayout,
     QWidget,
 )
+from ..announce import ERROR, RESULT, Kind, announcer_for
+from ..chart_access import make_described, set_description
 from ...core.graphing import GraphError, sample
+from ...core.reference import index_to_col
+from ...core.science.chartdesc import Axis, Description, Series, Table, from_series
+from ...core.science.chartsvg import chart_words
+
+_TEXT = "#cdd1d7"           # readable on the dark canvas
+_DOT = (136, 192, 208)
+_SHAPES = ("circle", "square", "triangle", "diamond", "cross")
+
+
+class Dot(NamedTuple):
+    """One scatter point. Shape or size repeats whatever the color says."""
+
+    x: float
+    y: float
+    color: tuple = _DOT
+    radius: float = 4.0
+    shape: str = "circle"
+
+
+def _dot_path(shape: str, x: float, y: float, r: float) -> QPainterPath:
+    path = QPainterPath()
+    if shape == "circle":
+        path.addEllipse(QPointF(x, y), r, r)
+        return path
+    w = r / 3
+    corners = {
+        "square": ((-r, -r), (r, -r), (r, r), (-r, r)),
+        "triangle": ((0, -r), (r, r), (-r, r)),
+        "diamond": ((0, -r), (r, 0), (0, r), (-r, 0)),
+        "cross": ((-w, -r), (w, -r), (w, -w), (r, -w), (r, w), (w, w),
+                  (w, r), (-w, r), (-w, w), (-r, w), (-r, -w), (-w, -w)),
+    }[shape]
+    path.moveTo(x + corners[0][0], y + corners[0][1])
+    for dx, dy in corners[1:]:
+        path.lineTo(x + dx, y + dy)
+    path.closeSubpath()
+    return path
 
 
 class _Canvas(QWidget):
+    """The picture, with a name and a description that follow it."""
+
     def __init__(self, parent) -> None:
         super().__init__(parent)
+        self.words: Description | None = None   # what the picture shows
         self.points: list = []
         self.heatmap: list | None = None   # frames x bins (e.g. spectrogram dB)
-        self.scatter: list | None = None   # [(x, y, (r,g,b)), ...]
+        self.scatter: list | None = None   # [Dot, ...]
         self.scatter_label: str = ""
         self.scatter_line: tuple | None = None   # (slope, intercept) overlay
+        self.scatter_labels: list = []      # [(x, y, text), ...] drawn beside points
         self.roc: tuple | None = None       # (fpr_list, tpr_list, auc_value)
         self.bars: tuple | None = None      # (edges, counts) for a histogram
         self.setMinimumSize(480, 320)
+        make_described(self, "Graph")
+
+    def describe(self, name: str, words: Description) -> None:
+        self.words = words
+        self.setAccessibleName(name)
+        set_description(self, words.summary)
 
     def _clear_modes(self) -> None:
         self.points = []
         self.heatmap = None
         self.scatter = None
         self.scatter_line = None
+        self.scatter_labels = []
         self.roc = None
         self.bars = None
 
@@ -65,7 +127,7 @@ class _Canvas(QWidget):
             x = pad + i * bw
             p.fillRect(int(x + 1), int(h - pad - bh), int(max(1, bw - 2)), int(bh),
                        QColor("#88c0d0"))
-        p.setPen(QColor("#cdd1d7"))
+        p.setPen(QColor(_TEXT))
         p.drawText(pad, pad - 10, self.scatter_label)
         p.drawText(pad, h - 8, f"{edges[0]:g}")
         p.drawText(int(w - pad - 44), h - 8, f"{edges[-1]:g}")
@@ -81,13 +143,14 @@ class _Canvas(QWidget):
         self.heatmap = frames
         self.update()
 
-    def set_scatter(self, pts, label: str = "", line=None) -> None:
-        """``pts`` is a list of ``(x, y, (r, g, b))`` coloured points; ``line`` is an
-        optional ``(slope, intercept)`` regression line to overlay."""
+    def set_scatter(self, dots, label: str = "", line=None, labels=()) -> None:
+        """``line`` is an optional ``(slope, intercept)`` regression line to
+        overlay, ``labels`` are ``(x, y, text)`` to write on the plot."""
         self._clear_modes()
-        self.scatter = pts
+        self.scatter = dots
         self.scatter_label = label
         self.scatter_line = line
+        self.scatter_labels = list(labels)
         self.update()
 
     def set_roc(self, fpr, tpr, auc_value: float) -> None:
@@ -95,10 +158,19 @@ class _Canvas(QWidget):
         self.roc = (fpr, tpr, auc_value)
         self.update()
 
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, _event) -> None:  # noqa: N802 (Qt override)
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor("#11131a"))
-        w, h = self.width(), self.height()
+        try:
+            p.fillRect(self.rect(), QColor("#11131a"))
+            self._paint_plot(p, self.width(), self.height())
+            if self.hasFocus():
+                p.setPen(QPen(self.palette().highlight().color(), 2.0))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRect(QRectF(self.rect()).adjusted(1, 1, -1, -1))
+        finally:
+            p.end()
+
+    def _paint_plot(self, p, w, h) -> None:
         if self.heatmap is not None:
             self._paint_heatmap(p, w, h)
             return
@@ -135,8 +207,7 @@ class _Canvas(QWidget):
             p.drawLine(int(pad), int(sy(0)), int(w - pad), int(sy(0)))
         if xmin <= 0 <= xmax:
             p.drawLine(int(sx(0)), int(pad), int(sx(0)), int(h - pad))
-        p.setPen(QPen(QColor("#6c7086"), 1))
-        p.drawText(4, h - 6, f"x:[{xmin:g},{xmax:g}]  y:[{ymin:g},{ymax:g}]")
+        self._paint_ranges(p, h, xmin, xmax, ymin, ymax)
         # curve
         p.setPen(QPen(QColor("#88c0d0"), 2))
         last = None
@@ -145,6 +216,11 @@ class _Canvas(QWidget):
             if last is not None:
                 p.drawLine(int(last[0]), int(last[1]), int(px), int(py))
             last = (px, py)
+
+    def _paint_ranges(self, p, h, xmin, xmax, ymin, ymax, lead: str = "") -> None:
+        p.setPen(QPen(QColor(_TEXT), 1))
+        p.drawText(4, h - 6, f"{lead}x from {xmin:g} to {xmax:g}, "
+                             f"y from {ymin:g} to {ymax:g}")
 
     def _paint_roc(self, p, w, h) -> None:
         fpr, tpr, auc_value = self.roc
@@ -170,16 +246,16 @@ class _Canvas(QWidget):
             if last is not None:
                 p.drawLine(int(last[0]), int(last[1]), int(px), int(py))
             last = (px, py)
-        p.setPen(QPen(QColor("#d8dee9"), 1))
-        p.drawText(int(sx(0.45)), int(sy(0.08)), f"AUC = {auc_value:.3f}")
-        p.drawText(4, h - 6, "ROC  (x = FPR, y = TPR)")
+        p.setPen(QPen(QColor(_TEXT), 1))
+        p.drawText(int(sx(0.4)), int(sy(0.08)), f"Area under the curve {auc_value:.3f}")
+        p.drawText(4, h - 6, "Across: false positive rate. Up: true positive rate.")
 
     def _paint_scatter(self, p, w, h) -> None:
-        pts = self.scatter
-        if not pts:
+        dots = self.scatter
+        if not dots:
             return
-        xs = [x for x, _y, _c in pts]
-        ys = [y for _x, y, _c in pts]
+        xs = [d.x for d in dots]
+        ys = [d.y for d in dots]
         xmin, xmax = min(xs), max(xs)
         ymin, ymax = min(ys), max(ys)
         if xmax == xmin:
@@ -197,18 +273,20 @@ class _Canvas(QWidget):
         p.setPen(QPen(QColor("#3b4252"), 1))
         p.drawLine(int(pad), int(h - pad), int(w - pad), int(h - pad))
         p.drawLine(int(pad), int(pad), int(pad), int(h - pad))
-        for x, y, c in pts:
-            p.setBrush(QColor(*c))
-            p.setPen(QPen(QColor(20, 22, 28), 1))
-            p.drawEllipse(QPointF(sx(x), sy(y)), 4.0, 4.0)
+        p.setPen(QPen(QColor(_TEXT), 1))    # an edge, so dark dots show too
+        for d in dots:
+            p.setBrush(QColor(*d.color))
+            p.drawPath(_dot_path(d.shape, sx(d.x), sy(d.y), d.radius))
         if self.scatter_line is not None:   # OLS fit overlay
             slope, intercept = self.scatter_line
             p.setPen(QPen(QColor("#ebcb8b"), 2))
             p.drawLine(QPointF(sx(xmin), sy(slope * xmin + intercept)),
                        QPointF(sx(xmax), sy(slope * xmax + intercept)))
-        p.setPen(QPen(QColor("#6c7086"), 1))
-        lbl = self.scatter_label or "scatter"
-        p.drawText(4, h - 6, f"{lbl}  x:[{xmin:g},{xmax:g}]  y:[{ymin:g},{ymax:g}]")
+        p.setPen(QPen(QColor(_TEXT), 1))
+        for x, y, text in self.scatter_labels:
+            p.drawText(QPointF(min(sx(x) + 8, w - 70), max(14, sy(y) - 8)), text)
+        lead = f"{self.scatter_label}. " if self.scatter_label else ""
+        self._paint_ranges(p, h, xmin, xmax, ymin, ymax, lead)
 
     def _paint_heatmap(self, p, w, h) -> None:
         from ...core.format.colormap import colorize
@@ -229,8 +307,18 @@ class _Canvas(QWidget):
                 # flip y so low frequency sits at the bottom
                 py = pad + (ny - 1 - yi) * ch
                 p.fillRect(int(px), int(py), int(cw + 1), int(ch + 1), QColor(r, g, b))
-        p.setPen(QPen(QColor("#6c7086"), 1))
-        p.drawText(4, h - 6, f"spectrogram  {nx}x{ny}  dB[{vmin:.0f},{vmax:.0f}]  (x=time, y=freq)")
+        p.setPen(QPen(QColor(_TEXT), 1))
+        p.drawText(4, h - 6, f"Time runs right, frequency runs up. Dark {vmin:.0f} dB, "
+                             f"light {vmax:.0f} dB")
+
+
+def _is_number(v) -> bool:
+    return (isinstance(v, (int, float)) and not isinstance(v, bool)
+            and math.isfinite(v))
+
+
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
 
 
 class GraphDialog(QDialog):
@@ -248,148 +336,235 @@ class GraphDialog(QDialog):
         self._expr = QLineEdit("sin(x)", self)
         self._xmin = QLineEdit("-6.28", self)
         self._xmax = QLineEdit("6.28", self)
-        self._xmin.setMaximumWidth(70)
-        self._xmax.setMaximumWidth(70)
-        row.addWidget(QLabel("y =", self))
-        row.addWidget(self._expr)
-        row.addWidget(QLabel("x:", self))
-        row.addWidget(self._xmin)
-        row.addWidget(self._xmax)
-        b_plot = QPushButton("Plot", self)
-        b_plot.clicked.connect(self._plot_expr)
-        b_sel = QPushButton("Plot selection", self)
-        b_sel.clicked.connect(self._plot_selection)
-        b_spec = QPushButton("Spectrum (FFT)", self)
-        b_spec.setToolTip("FFT magnitude spectrum of the selected column")
-        b_spec.clicked.connect(self._plot_spectrum)
-        b_sg = QPushButton("Spectrogram", self)
-        b_sg.setToolTip("STFT spectrogram heatmap of the selected column")
-        b_sg.clicked.connect(self._plot_spectrogram)
-        row.addWidget(b_plot)
-        row.addWidget(b_sel)
-        row.addWidget(b_spec)
-        row.addWidget(b_sg)
-        layout.addLayout(row)
-        row2 = QHBoxLayout()
-        b_scatter = QPushButton("Scatter", self)
-        b_scatter.setToolTip("Scatter of 2 selected columns (3rd column colours the points)")
-        b_scatter.clicked.connect(self._plot_scatter_cols)
-        b_pca = QPushButton("PCA scatter", self)
-        b_pca.setToolTip("PCA of the selected matrix -> first 2 components")
-        b_pca.clicked.connect(self._plot_pca_scatter)
-        b_clusters = QPushButton("Cluster scatter", self)
-        b_clusters.setToolTip("k-means on the selected matrix, coloured by cluster")
-        b_clusters.clicked.connect(self._plot_cluster_scatter)
-        b_roc = QPushButton("ROC curve", self)
-        b_roc.setToolTip("ROC from 2 columns: true label (0/1), then score")
-        b_roc.clicked.connect(self._plot_roc)
-        b_hist = QPushButton("Histogram", self)
-        b_hist.setToolTip("Distribution of the selected column")
-        b_hist.clicked.connect(self._plot_histogram)
-        b_reg = QPushButton("Regression", self)
-        b_reg.setToolTip("Scatter 2 columns (x, y) with the least-squares fit line")
-        b_reg.clicked.connect(self._plot_regression)
         self._k = QLineEdit("3", self)
-        self._k.setMaximumWidth(40)
-        self._k.setToolTip("k for cluster scatter")
-        row2.addWidget(b_scatter)
-        row2.addWidget(b_pca)
-        row2.addWidget(b_clusters)
-        row2.addWidget(b_roc)
-        row2.addWidget(b_hist)
-        row2.addWidget(b_reg)
-        row2.addWidget(QLabel("k:", self))
-        row2.addWidget(self._k)
+        self._k.setToolTip("How many clusters the cluster scatter finds")
+        for text, field, name, width in (
+                ("y =", self._expr, "Function of x", 0),
+                ("x from", self._xmin, "Lowest x", 70),
+                ("to", self._xmax, "Highest x", 70)):
+            self._add_field(row, text, field, name, width)
+
+        def buttons(into, specs) -> None:
+            for text, tip, slot in specs:
+                button = QPushButton(text, self)
+                button.setToolTip(tip)
+                button.clicked.connect(slot)
+                into.addWidget(button)
+
+        buttons(row, (
+            ("Plot", "Graph the function", self._plot_expr),
+            ("Plot selection", "Line plot of the selected column", self._plot_selection),
+            ("Spectrum (FFT)", "FFT magnitude spectrum of the selected column",
+             self._plot_spectrum),
+            ("Spectrogram", "STFT spectrogram heatmap of the selected column",
+             self._plot_spectrogram)))
+        layout.addLayout(row)
+
+        row2 = QHBoxLayout()
+        buttons(row2, (
+            ("Scatter", "Scatter of 2 selected columns. A third sets point size and color",
+             self._plot_scatter_cols),
+            ("PCA scatter", "The first 2 principal components of the selected cells",
+             self._plot_pca_scatter),
+            ("Cluster scatter", "k-means on the selected cells, one shape per cluster",
+             self._plot_cluster_scatter),
+            ("ROC curve", "ROC from 2 columns: true label (0 or 1), then score",
+             self._plot_roc),
+            ("Histogram", "Distribution of the selected column", self._plot_histogram),
+            ("Regression", "Scatter 2 columns (x, y) with the least-squares fit line",
+             self._plot_regression)))
+        self._add_field(row2, "Clusters:", self._k, "Number of clusters", 40)
         row2.addStretch(1)
         layout.addLayout(row2)
+
         row3 = QHBoxLayout()
-        b_box = QPushButton("Box", self)
-        b_box.setToolTip("Box-and-whisker per selected column -> SVG")
-        b_box.clicked.connect(self._plot_box)
-        b_violin = QPushButton("Violin", self)
-        b_violin.setToolTip("Violin (KDE density) per selected column -> SVG")
-        b_violin.clicked.connect(self._plot_violin)
-        b_qq = QPushButton("Q-Q", self)
-        b_qq.setToolTip("Normal Q-Q plot of the selected column -> SVG")
-        b_qq.clicked.connect(self._plot_qq)
-        b_ecdf = QPushButton("ECDF", self)
-        b_ecdf.setToolTip("Empirical CDF per selected column -> SVG")
-        b_ecdf.clicked.connect(self._plot_ecdf)
-        b_heat = QPushButton("Heatmap", self)
-        b_heat.setToolTip("Correlation heatmap of the selected columns -> SVG")
-        b_heat.clicked.connect(self._plot_heatmap)
-        row3.addWidget(QLabel("Distribution:", self))
-        row3.addWidget(b_box)
-        row3.addWidget(b_violin)
-        row3.addWidget(b_qq)
-        row3.addWidget(b_ecdf)
-        row3.addWidget(b_heat)
+        row3.addWidget(QLabel("Save as SVG:", self))
+        buttons(row3, (
+            ("Box", "Saves a box plot of each selected column", self._plot_box),
+            ("Violin", "Saves a violin plot of each selected column", self._plot_violin),
+            ("Q-Q", "Saves a normal Q-Q plot of the selected column", self._plot_qq),
+            ("ECDF", "Saves a cumulative plot of each selected column", self._plot_ecdf),
+            ("Heatmap", "Saves a heatmap of the selected cells", self._plot_heatmap)))
         row3.addStretch(1)
         layout.addLayout(row3)
+
         self._canvas = _Canvas(self)
         layout.addWidget(self._canvas)
+        row4 = QHBoxLayout()
         self._status = QLabel("", self)
-        layout.addWidget(self._status)
-        self._expr.returnPressed.connect(self._plot_expr)
-        self._plot_expr()
+        self._status.setWordWrap(True)
+        row4.addWidget(self._status, 1)
+        buttons(row4, (("Chart data", "The graph in words and numbers",
+                        self._open_data),))
+        layout.addLayout(row4)
 
-    def _plot_expr(self) -> None:
-        try:
-            xmin, xmax = float(self._xmin.text()), float(self._xmax.text())
-            pts = sample(self._expr.text(), xmin, xmax, 240)
-        except (GraphError, ValueError) as exc:
-            self._status.setText(f"error: {exc}")
+        for field in (self._expr, self._xmin, self._xmax):
+            field.returnPressed.connect(self._plot_expr)
+        self._k.returnPressed.connect(self._plot_cluster_scatter)
+        self._plot_expr(speak=False)
+
+    def _add_field(self, row, text: str, field, name: str, width: int) -> None:
+        label = QLabel(text, self)
+        label.setBuddy(field)
+        field.setAccessibleName(name)
+        if width:
+            field.setMaximumWidth(width)
+        row.addWidget(label)
+        row.addWidget(field)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        """Enter acts on the control in focus, never on the default button."""
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            focused = self.focusWidget()
+            if isinstance(focused, QLineEdit):      # it has plotted already
+                event.accept()
+                return
+            if focused is self._canvas:
+                self._open_data()
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+    # --- words ---------------------------------------------------------------
+
+    def _say(self, text: str, kind: Kind = RESULT) -> None:
+        announcer_for(self._win).say(text, kind, source=self, show=self._status.setText)
+
+    def _error(self, text) -> None:
+        self._say(f"Error: {text}", ERROR)
+
+    def _shown(self, name: str, words: Description, speak: bool = True) -> None:
+        """The canvas has a new picture: describe it and say what it shows."""
+        self._canvas.describe(name, words)
+        if speak:
+            self._say(words.summary)
+        else:
+            self._status.setText(words.summary)
+
+    def _open_data(self) -> None:
+        canvas = self._canvas
+        if canvas.words is None:
+            self._error("nothing is plotted yet")
             return
-        self._canvas.set_points(pts)
-        self._status.setText(f"y = {self._expr.text()}")
+        open_chart_data(self._win, canvas.accessibleName(), canvas.words, self)
 
-    def _plot_histogram(self) -> None:
-        import math
+    # --- reading the selection -----------------------------------------------
 
-        data = self._read_selection_series()
-        if len(data) < 2:
-            self._status.setText("select at least 2 numeric cells")
-            return
-        lo, hi = min(data), max(data)
-        if hi == lo:
-            hi = lo + 1
-        nbins = max(5, min(40, int(math.sqrt(len(data))) + 1))
-        width = (hi - lo) / nbins
-        counts = [0] * nbins
-        for v in data:
-            idx = min(nbins - 1, int((v - lo) / width))
-            counts[idx] += 1
-        edges = [lo + i * width for i in range(nbins + 1)]
-        self._canvas.set_bars(edges, counts,
-                              f"Histogram — {len(data)} values, {nbins} bins")
-        self._status.setText(
-            f"histogram: {len(data)} values in {nbins} bins over [{lo:g}, {hi:g}]")
+    def _column(self, offset: int = 0) -> str:
+        return f"Column {index_to_col(self._win._selected_bounds()[1] + offset)}"
 
     def _read_selection_series(self) -> list[float]:
+        """The numbers of the first selected column."""
+        r1, c1, r2, _c2 = self._win._selected_bounds()
+        sheet = self._win._doc.workbook.sheet
+        values = (sheet.get_value(r, c1) for r in range(r1, r2 + 1))
+        return [float(v) for v in values if _is_number(v)]
+
+    def _read_matrix(self, columns: int | None = None) -> tuple[list[list[float]], str]:
+        """The selected cells, and a note about those with no number.
+
+        Such a cell counts as 0, which moves the plot, so the note goes into
+        the description. No numbers at all give no rows.
+        """
+        r1, c1, r2, c2 = self._win._selected_bounds()
+        if columns is not None:
+            c2 = min(c2, c1 + columns - 1)
+        sheet = self._win._doc.workbook.sheet
+        cells = [[sheet.get_value(r, c) for c in range(c1, c2 + 1)]
+                 for r in range(r1, r2 + 1)]
+        zeros = sum(not _is_number(v) for row in cells for v in row)
+        if zeros == sum(map(len, cells)):
+            return [], ""
+        note = (f"{_count(zeros, 'cell without a number is', 'cells without a number are')}"
+                " read as 0.") if zeros else ""
+        return [[float(v) if _is_number(v) else 0.0 for v in row] for row in cells], note
+
+    def _read_column_series(self) -> list[tuple[str, list[float]]]:
+        """Selected columns as ``[(name, values)]`` (one series per column)."""
         r1, c1, r2, c2 = self._win._selected_bounds()
         sheet = self._win._doc.workbook.sheet
-        data: list[float] = []
-        for r in range(r1, r2 + 1):
-            v = sheet.get_value(r, c1)
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                data.append(float(v))
-        return data
+        series: list[tuple[str, list[float]]] = []
+        for c in range(c1, c2 + 1):
+            values = (sheet.get_value(r, c) for r in range(r1, r2 + 1))
+            col = [float(v) for v in values if _is_number(v)]
+            if col:
+                series.append((f"Column {index_to_col(c)}", col))
+        return series
+
+    # --- plots ---------------------------------------------------------------
+
+    def _plot_expr(self, _checked: bool = False, *, speak: bool = True) -> None:
+        try:
+            xmin, xmax = float(self._xmin.text()), float(self._xmax.text())
+        except ValueError:
+            xmin = xmax = math.nan
+        if not (math.isfinite(xmin) and math.isfinite(xmax)):
+            self._error("the range of x needs two numbers")
+            return
+        try:
+            pts = sample(self._expr.text(), xmin, xmax, 240)
+        except (GraphError, ValueError) as exc:
+            self._error(exc)
+            return
+        if all(y is None for _x, y in pts):
+            self._error("the function has no values in this range")
+            return
+        self._canvas.set_points(pts)
+        name = f"Graph of {self._expr.text().strip()}"
+        words = chart_words(from_series([("y", pts)], title=name, x_axis=Axis("x")))
+        self._shown(name, words, speak)
+
+    def _plot_selection(self) -> None:
+        r1, c1, r2, _c2 = self._win._selected_bounds()
+        sheet = self._win._doc.workbook.sheet
+        values = [sheet.get_value(r, c1) for r in range(r1, r2 + 1)]
+        pts = [(float(i), float(v)) for i, v in enumerate(values) if _is_number(v)]
+        if not pts:
+            self._error("the selection has no numbers")
+            return
+        self._canvas.set_points(pts)
+        column = self._column()
+        name = f"Plot of {column}"
+        self._shown(name, chart_words(from_series([(column, values)], title=name)))
+
+    def _plot_histogram(self) -> None:
+        data = self._read_selection_series()
+        if len(data) < 2:
+            self._error("select at least 2 numbers")
+            return
+        nbins = max(5, min(40, int(math.sqrt(len(data))) + 1))
+        column = self._column()
+        name = f"Histogram of {column}"
+        words = chart_words(from_series([(column, data)], kind="histogram",
+                                        title=name, bins=nbins))
+        bins = words.table.rows             # draw the same bins the table lists
+        self._canvas.set_bars([low for low, _high, _n in bins] + [bins[-1][1]],
+                              [n for _low, _high, n in bins],
+                              f"{name}, {len(data)} values, {nbins} bins")
+        self._shown(name, words)
 
     def _plot_spectrum(self) -> None:
         from ...core.science.fft import FFTError, rfft_magnitude
 
         data = self._read_selection_series()
         if len(data) < 2:
-            self._status.setText("select at least 2 numeric cells")
+            self._error("select at least 2 numbers")
             return
         try:
             # sample_rate = len(data) -> x-axis is the cycle/bin index (peak = harmonic #)
             freqs, mags = rfft_magnitude(data, float(len(data)))
         except FFTError as exc:
-            self._status.setText(f"error: {exc}")
+            self._error(exc)
             return
-        self._canvas.set_points(list(zip(freqs, mags)))
-        self._status.setText(f"FFT magnitude — {len(data)} samples, {len(freqs)} bins (x = cycles/window)")
+        pts = list(zip(freqs, mags))
+        self._canvas.set_points(pts)
+        name = f"Spectrum of {self._column()}"
+        words = chart_words(from_series([("Magnitude", pts)], title=name,
+                                        x_axis=Axis("Cycle")))
+        first, second = sorted(pts, key=lambda pt: -pt[1])[:2]
+        self._shown(name, Description(
+            f"Strongest at {first[0]:g} cycles, then at {second[0]:g}",
+            words.long, words.table))
 
     def _plot_spectrogram(self) -> None:
         from ...core.science.spectral import SpectralError, spectrogram
@@ -397,52 +572,54 @@ class GraphDialog(QDialog):
         data = self._read_selection_series()
         frame = 64 if len(data) >= 128 else max(8, len(data) // 4)
         if len(data) < 16:
-            self._status.setText("select more numeric cells for a spectrogram")
+            self._error("select at least 16 numbers")
             return
         try:
-            _times, _freqs, power_db = spectrogram(data, frame_size=frame, sample_rate=1.0)
+            times, freqs, power_db = spectrogram(data, frame_size=frame, sample_rate=1.0)
         except SpectralError as exc:
-            self._status.setText(f"error: {exc}")
+            self._error(exc)
             return
         self._canvas.set_heatmap(power_db)
-        self._status.setText(
-            f"spectrogram — {len(data)} samples, frame={frame}, {len(power_db)} frames")
-
-    def _read_matrix(self) -> list[list[float]]:
-        r1, c1, r2, c2 = self._win._selected_bounds()
-        sheet = self._win._doc.workbook.sheet
-        rows = []
-        for r in range(r1, r2 + 1):
-            row = []
-            for c in range(c1, c2 + 1):
-                v = sheet.get_value(r, c)
-                row.append(float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else 0.0)
-            rows.append(row)
-        return rows
+        name = f"Spectrogram of {self._column()}"
+        rows = tuple(f"{f:.4g}" for f in freqs)
+        self._shown(name, chart_words(from_series(
+            [Series(f"From sample {int(t) + 1}", tuple(mags), rows)
+             for t, mags in zip(times, power_db)],
+            kind="heatmap", title=f"{name}, in decibels",
+            y_axis=Axis("Cycles per sample"))))
 
     def _plot_scatter_cols(self) -> None:
         from ...core.format.colormap import colorize
 
-        m = self._read_matrix()
+        m, note = self._read_matrix(3)
         if len(m) < 2 or len(m[0]) < 2:
-            self._status.setText("select ≥2 rows and ≥2 columns")
+            self._error("select 2 rows and 2 columns or more")
             return
-        col2 = [r[2] for r in m] if len(m[0]) >= 3 else None
-        if col2 is not None:
-            lo, hi = min(col2), max(col2)
-            pts = [(r[0], r[1], colorize(r[2], lo, hi, "viridis")) for r in m]
-            label = "scatter (coloured by col 3)"
+        x_name, y_name = self._column(), self._column(1)
+        name = f"Scatter of {y_name} against {x_name}"
+        words = chart_words(from_series([(y_name, [(r[0], r[1]) for r in m])],
+                                        kind="scatter", title=name, x_axis=Axis(x_name)))
+        long, table, label = [words.long, note], words.table, ""
+        if len(m[0]) > 2:
+            third = [r[2] for r in m]
+            lo, hi = min(third), max(third)
+            dots = [Dot(r[0], r[1], colorize(r[2], lo, hi, "viridis"),
+                        3.0 + 6.0 * ((r[2] - lo) / (hi - lo) if hi > lo else 0.0))
+                    for r in m]
+            label = f"Size and color show {self._column(2)}"
+            long.append(f"{label}.")
+            table = Table((*table.headers, self._column(2)),
+                          tuple((*row, v) for row, v in zip(table.rows, third)))
         else:
-            pts = [(r[0], r[1], (136, 192, 208)) for r in m]
-            label = "scatter (col1 vs col2)"
-        self._canvas.set_scatter(pts, label)
-        self._status.setText(label)
+            dots = [Dot(r[0], r[1]) for r in m]
+        self._canvas.set_scatter(dots, label)
+        self._shown(name, Description(words.summary, _lines(*long), table))
 
     def _plot_regression(self) -> None:
         """Scatter 2 columns (x, y) and overlay the least-squares fit line."""
-        m = self._read_matrix()
+        m, note = self._read_matrix(2)
         if len(m) < 2 or len(m[0]) < 2:
-            self._status.setText("select ≥2 rows and 2 columns (x, then y)")
+            self._error("select 2 columns, x then y")
             return
         xs = [r[0] for r in m]
         ys = [r[1] for r in m]
@@ -452,185 +629,179 @@ class GraphDialog(QDialog):
         sxy = sum(x * y for x, y in zip(xs, ys))
         denom = n * sxx - sx_ * sx_
         if denom == 0:
-            self._status.setText("x has no variance — can't fit a line")
+            self._error("every x is the same, so no line fits")
             return
         slope = (n * sxy - sx_ * sy_) / denom
         intercept = (sy_ - slope * sx_) / n
-        # R²
+        # r squared
         ybar = sy_ / n
         ss_tot = sum((y - ybar) ** 2 for y in ys) or 1.0
         ss_res = sum((y - (slope * x + intercept)) ** 2 for x, y in zip(xs, ys))
         r2 = 1 - ss_res / ss_tot
-        pts = [(x, y, (136, 192, 208)) for x, y in zip(xs, ys)]
-        self._canvas.set_scatter(
-            pts, f"y = {slope:.4g}-x + {intercept:.4g}   (R² = {r2:.4f})",
-            line=(slope, intercept))
-        self._status.setText(f"regression: slope={slope:.4g}, intercept={intercept:.4g}, R²={r2:.4f}")
+        x_name, y_name = self._column(), self._column(1)
+        name = f"Regression of {y_name} on {x_name}"
+        words = chart_words(from_series([(y_name, list(zip(xs, ys)))], kind="scatter",
+                                        title=name, x_axis=Axis(x_name)))
+        sign = "minus" if intercept < 0 else "plus"
+        fit = f"Fit line: y is {slope:.4g} times x {sign} {abs(intercept):.4g}."
+        table = Table((*words.table.headers, "Fitted"),
+                      tuple((*row, slope * x + intercept)
+                            for row, x in zip(words.table.rows, xs)))
+        summary = f"Slope {slope:.4g}, r squared {r2:.4f}"
+        self._canvas.set_scatter([Dot(x, y) for x, y in zip(xs, ys)], summary,
+                                 line=(slope, intercept))
+        self._shown(name, Description(summary, _lines(words.long, fit, note), table))
 
     def _plot_pca_scatter(self) -> None:
         from ...core.science import ml
 
-        m = self._read_matrix()
+        m, note = self._read_matrix()
         if len(m) < 2 or len(m[0]) < 2:
-            self._status.setText("select ≥2 rows and ≥2 columns")
+            self._error("select 2 rows and 2 columns or more")
             return
         try:
             _comps, ratio, transformed = ml.pca(m, 2)
         except ml.MLError as exc:
-            self._status.setText(f"PCA error: {exc}")
+            self._error(exc)
             return
-        pts = [(t[0], t[1] if len(t) > 1 else 0.0, (136, 192, 208)) for t in transformed]
-        var = sum(ratio[:2])
-        self._canvas.set_scatter(pts, f"PCA scatter ({var * 100:.0f}% variance in PC1+PC2)")
-        self._status.setText("PCA scatter")
+        pts = [(t[0], t[1] if len(t) > 1 else 0.0) for t in transformed]
+        summary = f"PCA, {sum(ratio[:2]) * 100:.0f} percent of variance shown"
+        name = "PCA scatter of the selection"
+        words = chart_words(from_series([("Component 2", pts)], kind="scatter",
+                                        title=name, x_axis=Axis("Component 1")))
+        shares = " ".join(f"Component {i} holds {r * 100:.0f} percent of the variance."
+                          for i, r in enumerate(ratio[:2], 1))
+        self._canvas.set_scatter([Dot(x, y) for x, y in pts], summary)
+        self._shown(name, Description(summary, _lines(words.long, shares, note), words.table))
 
     def _plot_cluster_scatter(self) -> None:
         from ...core.format.colormap import colorize
         from ...core.science import cluster, ml
 
-        m = self._read_matrix()
-        if len(m) < 2 or len(m[0]) < 1:
-            self._status.setText("select a numeric matrix")
+        m, note = self._read_matrix()
+        if len(m) < 2:
+            self._error("select 2 rows of numbers or more")
             return
         try:
             k = max(1, int(float(self._k.text())))
+        except (ValueError, OverflowError):
+            self._error("the number of clusters is not a number")
+            return
+        try:
             labels, _cent, _inertia = cluster.kmeans(m, k, seed=0)
         except (cluster.ClusterError, ValueError) as exc:
-            self._status.setText(f"k-means error: {exc}")
+            self._error(exc)
             return
         # 2-D coords for display: first 2 features, or PCA-project when >2 features
+        axes = (self._column(), self._column(1))
         if len(m[0]) >= 3:
             try:
-                _c, _r, coords = ml.pca(m, 2)
+                _c, _r, found = ml.pca(m, 2)
+                coords = [(t[0], t[1] if len(t) > 1 else 0.0) for t in found]
+                axes = ("Component 1", "Component 2")
             except ml.MLError:
                 coords = [(row[0], row[1]) for row in m]
         elif len(m[0]) == 2:
             coords = [(row[0], row[1]) for row in m]
         else:
             coords = [(row[0], 0.0) for row in m]
-        pts = [(coords[i][0], coords[i][1] if len(coords[i]) > 1 else 0.0,
-                colorize(labels[i], 0, max(1, k - 1), "viridis")) for i in range(len(m))]
-        self._canvas.set_scatter(pts, f"k-means (k={k}), coloured by cluster")
-        self._status.setText(f"cluster scatter k={k}")
+            axes = (axes[0], "Always 0")
+        groups = {c: [pt for pt, label in zip(coords, labels) if label == c]
+                  for c in sorted(set(labels))}
+        dots = [Dot(x, y, colorize(c, 0, max(1, k - 1), "viridis"),
+                    shape=_SHAPES[c % len(_SHAPES)])
+                for (x, y), c in zip(coords, labels)]
+        middles = [(sum(x for x, _ in g) / len(g), sum(y for _, y in g) / len(g),
+                    f"Cluster {c + 1}") for c, g in groups.items()]
+        name = "Cluster scatter of the selection"
+        words = chart_words(from_series(
+            [(f"Cluster {c + 1}", g) for c, g in groups.items()], kind="scatter",
+            title=name, x_axis=Axis(axes[0]), y_axis=Axis(axes[1])))
+        sizes = " ".join(f"Cluster {c + 1} has {_count(len(g), 'point', 'points')}."
+                         for c, g in groups.items())
+        self._canvas.set_scatter(dots, "One shape per cluster", labels=middles)
+        self._shown(name, Description(
+            f"{_count(len(groups), 'cluster', 'clusters')}, {len(m)} points",
+            _lines(words.long, sizes, note), words.table))
 
     def _plot_roc(self) -> None:
         from ...core.science import metrics
 
-        m = self._read_matrix()
+        m, note = self._read_matrix(2)
         if len(m) < 2 or len(m[0]) < 2:
-            self._status.setText("select 2 columns: true label (0/1), then score")
+            self._error("select 2 columns, label then score")
             return
-        y_true = [row[0] for row in m]
-        scores = [row[1] for row in m]
         try:
-            fpr, tpr, _thr = metrics.roc_curve(y_true, scores)
+            fpr, tpr, _thr = metrics.roc_curve([r[0] for r in m], [r[1] for r in m])
             area = metrics.auc(fpr, tpr)
         except metrics.MetricsError as exc:
-            self._status.setText(f"ROC error: {exc}")
+            self._error(exc)
             return
         self._canvas.set_roc(fpr, tpr, area)
-        self._status.setText(f"ROC curve — AUC = {area:.3f}")
-
-    def _plot_selection(self) -> None:
-        r1, c1, r2, c2 = self._win._selected_bounds()
-        sheet = self._win._doc.workbook.sheet
-        pts = []
-        for i, r in enumerate(range(r1, r2 + 1)):
-            v = sheet.get_value(r, c1)
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                pts.append((float(i), float(v)))
-        if not pts:
-            self._status.setText("selection has no numbers")
-            return
-        self._canvas.set_points(pts)
-        self._status.setText(f"plotted {len(pts)} values from column {c1}")
+        name = "ROC curve of the selection"
+        words = chart_words(from_series([("True positive rate", list(zip(fpr, tpr)))],
+                                        title=name, x_axis=Axis("False positive rate")))
+        self._shown(name, Description(f"Area under the curve {area:.3f}",
+                                      _lines(words.long, note), words.table))
 
     # --- distribution charts (pure-stdlib SVG, saved to disk) ---------------
 
-    def _read_column_series(self) -> list[tuple[str, list[float]]]:
-        """Selected columns as ``[(name, values)]`` (one series per column)."""
-        r1, c1, r2, c2 = self._win._selected_bounds()
-        sheet = self._win._doc.workbook.sheet
-        series: list[tuple[str, list[float]]] = []
-        for c in range(c1, c2 + 1):
-            col: list[float] = []
-            for r in range(r1, r2 + 1):
-                v = sheet.get_value(r, c)
-                if isinstance(v, (int, float)) and not isinstance(v, bool):
-                    col.append(float(v))
-            if col:
-                series.append((f"col {c + 1}", col))
-        return series
-
-    def _save_svg(self, svg: str, default_name: str) -> str | None:
-        """Prompt for a path and write ``svg``; return the saved path or ``None``."""
-        from pathlib import Path
-
-        from .._qtcompat import QFileDialog
-
+    def _save_svg(self, svg: str, default_name: str, what: str) -> None:
+        """Prompt for a path, write ``svg`` and say so, with ``what`` it holds."""
         path, _ = QFileDialog.getSaveFileName(
             self, "Export chart as SVG", default_name, "SVG image (*.svg)")
         if not path:
-            return None
-        Path(path).write_text(svg, encoding="utf-8")
-        return Path(path).name
+            return
+        try:
+            Path(path).write_text(svg, encoding="utf-8")
+        except OSError as exc:
+            self._error(f"not saved. {exc.strerror or 'The file cannot be written'}")
+            return
+        self._say(f"Saved {Path(path).name}, {what}")
+
+    def _save_columns(self, draw, title: str, default_name: str) -> None:
+        series = self._read_column_series()
+        if not series:
+            self._error("select a column of numbers")
+            return
+        self._save_svg(draw(series, title=title), default_name, f"{len(series)} series")
 
     def _plot_box(self) -> None:
         from ...core.science import chartsvg
 
-        series = self._read_column_series()
-        if not series:
-            self._status.setText("select one or more numeric columns")
-            return
-        svg = chartsvg.box_svg(series, title="Box-and-whisker")
-        name = self._save_svg(svg, "box.svg")
-        if name:
-            self._status.setText(f"box plot ({len(series)} series) -> {name}")
+        self._save_columns(chartsvg.box_svg, "Box-and-whisker", "box.svg")
 
     def _plot_violin(self) -> None:
         from ...core.science import chartsvg
 
-        series = self._read_column_series()
-        if not series:
-            self._status.setText("select one or more numeric columns")
-            return
-        svg = chartsvg.violin_svg(series, title="Violin (KDE)")
-        name = self._save_svg(svg, "violin.svg")
-        if name:
-            self._status.setText(f"violin plot ({len(series)} series) -> {name}")
+        self._save_columns(chartsvg.violin_svg, "Violin (KDE)", "violin.svg")
+
+    def _plot_ecdf(self) -> None:
+        from ...core.science import chartsvg
+
+        self._save_columns(chartsvg.ecdf_svg, "Empirical CDF", "ecdf.svg")
 
     def _plot_qq(self) -> None:
         from ...core.science import chartsvg
 
         data = self._read_selection_series()
         if len(data) < 2:
-            self._status.setText("select at least 2 numeric cells")
+            self._error("select at least 2 numbers")
             return
-        svg = chartsvg.qq_svg(data, title="Normal Q-Q")
-        name = self._save_svg(svg, "qq.svg")
-        if name:
-            self._status.setText(f"Q-Q plot ({len(data)} values) -> {name}")
-
-    def _plot_ecdf(self) -> None:
-        from ...core.science import chartsvg
-
-        series = self._read_column_series()
-        if not series:
-            self._status.setText("select one or more numeric columns")
-            return
-        svg = chartsvg.ecdf_svg(series, title="Empirical CDF")
-        name = self._save_svg(svg, "ecdf.svg")
-        if name:
-            self._status.setText(f"ECDF ({len(series)} series) -> {name}")
+        self._save_svg(chartsvg.qq_svg(data, title="Normal Q-Q"), "qq.svg",
+                       f"{len(data)} values")
 
     def _plot_heatmap(self) -> None:
         from ...core.science import chartsvg
 
-        m = self._read_matrix()
-        if len(m) < 1 or len(m[0]) < 1:
-            self._status.setText("select a numeric matrix")
+        m, note = self._read_matrix()
+        if not m:
+            self._error("the selection has no numbers")
             return
-        svg = chartsvg.heatmap_svg(m, title="Heatmap")
-        name = self._save_svg(svg, "heatmap.svg")
-        if name:
-            self._status.setText(f"heatmap ({len(m)}x{len(m[0])}) -> {name}")
+        what = f"{len(m)} by {len(m[0])} cells"
+        self._save_svg(chartsvg.heatmap_svg(m, title="Heatmap"), "heatmap.svg",
+                       f"{what}. {note}" if note else what)
+
+
+def _lines(*parts: str) -> str:
+    return "\n".join(part for part in parts if part)

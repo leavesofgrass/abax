@@ -2,34 +2,44 @@
 Treemap / Sparkline chart, rendered to standalone SVG with a live preview.
 
 Pick a chart type, *Refresh* to rebuild from the current selection, and *Save
-SVG…* to write the picture to disk. The selection is read as ``(label, value)``
+SVG* to write the picture to disk. *Chart data* (or Enter on the preview) opens
+the chart in words and numbers. The selection is read as ``(label, value)``
 rows: with two or more selected columns the first column labels each row and the
 next column supplies the number; with a single column the row index labels it and
 the column itself is the value. Non-numeric cells are skipped, so a header row or
-a stray note never breaks the chart.
+a stray note never breaks the chart; the dialog says how many were left out.
 
 The number-crunching lives in :mod:`abax.core.science.chartsvg` (the
 ``waterfall_svg`` / ``sunburst_svg`` / ``treemap_svg`` / ``sparkline_svg``
 renderers); this file only maps the selection onto them and shows the result. The
 mapping is a pure, Qt-free method (:meth:`chart_svg`) so it can be unit-tested
 without a running preview. The preview uses ``QSvgWidget`` when the Qt build ships
-QtSvgWidgets; otherwise the dialog stays fully usable through *Save SVG…*.
+QtSvgWidgets; otherwise the dialog stays fully usable through *Save SVG*.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
+from .chart_data_dialog import open_chart_data
 from .._qtcompat import (
+    QColor,
     QComboBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
     QLabel,
+    QPainter,
+    QPen,
     QPushButton,
+    QRectF,
+    Qt,
     QVBoxLayout,
 )
+from ..announce import ERROR, RESULT, Kind, announcer_for
+from ..chart_access import make_described, set_description
 from ...core.science import chartsvg
+from ...core.science.chartdesc import Description, from_chart_data
 
 # QtSvgWidgets is optional: some Qt builds omit it. When absent the preview is
 # skipped and the dialog notes that Save SVG still works.
@@ -39,7 +49,11 @@ except ImportError:  # pragma: no cover
     QSvgWidget = None  # type: ignore
 
 _KINDS = ["Waterfall", "Sunburst", "Treemap", "Sparkline"]
-_EMPTY_NOTE = "Select a column (or label+value columns) of numbers, then Refresh."
+_EMPTY_NOTE = "No numbers selected. Select some, then press Refresh."
+
+
+def _left_out_note(n: int) -> str:
+    return f"{n} {'cell' if n == 1 else 'cells'} without a number left out."
 
 
 def _svg_escape(text: str) -> str:
@@ -281,6 +295,23 @@ def _sparkline_svg(values, *, title="", width=480, height=120):
     return "\n".join(parts)
 
 
+if QSvgWidget is not None:
+    class _Preview(QSvgWidget):
+        """The drawn chart, with an outline when it has the focus."""
+
+        def paintEvent(self, event) -> None:  # noqa: N802 (Qt override)
+            super().paintEvent(event)
+            if self.hasFocus():
+                painter = QPainter(self)
+                # Two lines, so one of them shows whatever the theme's color is.
+                box = QRectF(self.rect())
+                painter.setPen(QPen(QColor("black"), 2.0))
+                painter.drawRect(box.adjusted(1, 1, -1, -1))
+                painter.setPen(QPen(self.palette().highlight().color(), 2.0))
+                painter.drawRect(box.adjusted(3, 3, -3, -3))
+                painter.end()
+
+
 class BusinessChartDialog(QDialog):
     """Turn the current grid selection into a business SVG chart with preview."""
 
@@ -290,8 +321,9 @@ class BusinessChartDialog(QDialog):
         self.setWindowTitle("Business chart")
         self.resize(560, 460)
         self._svg: str | None = None
+        self._words: Description | None = None      # None when there is no chart
         self._build()
-        self.refresh()
+        self._redraw(speak=False)
 
     # --- construction ------------------------------------------------------ #
 
@@ -299,8 +331,11 @@ class BusinessChartDialog(QDialog):
         root = QVBoxLayout(self)
 
         top = QHBoxLayout()
-        top.addWidget(QLabel("Chart:", self))
         self._kind = QComboBox(self)
+        label = QLabel("Chart:", self)
+        label.setBuddy(self._kind)
+        self._kind.setAccessibleName("Chart type")
+        top.addWidget(label)
         self._kind.addItems(_KINDS)
         self._kind.currentIndexChanged.connect(self.refresh)
         top.addWidget(self._kind)
@@ -308,13 +343,14 @@ class BusinessChartDialog(QDialog):
         root.addLayout(top)
 
         if QSvgWidget is not None:
-            self._preview = QSvgWidget(self)
+            self._preview = _Preview(self)
+            make_described(self._preview, "Chart preview")
             self._preview.setMinimumSize(480, 300)
             root.addWidget(self._preview, 1)
         else:
             self._preview = None
-            note = QLabel("Preview unavailable (QtSvgWidgets not installed); "
-                          "use Save SVG.", self)
+            note = QLabel("No preview: QtSvgWidgets is not installed. "
+                          "Use Save SVG or Chart data.", self)
             note.setWordWrap(True)
             root.addWidget(note, 1)
 
@@ -326,9 +362,12 @@ class BusinessChartDialog(QDialog):
         refresh_btn = QPushButton("Refresh", self)
         refresh_btn.clicked.connect(self.refresh)
         bar.addWidget(refresh_btn)
-        save_btn = QPushButton("Save SVG…", self)
+        save_btn = QPushButton("Save SVG", self)
         save_btn.clicked.connect(self._save_svg)
         bar.addWidget(save_btn)
+        data_btn = QPushButton("Chart data", self)
+        data_btn.clicked.connect(self._open_data)
+        bar.addWidget(data_btn)
         bar.addStretch(1)
         close_btn = QPushButton("Close", self)
         close_btn.clicked.connect(self.accept)
@@ -401,25 +440,83 @@ class BusinessChartDialog(QDialog):
             return fn(tree, title=title)
         return _sunburst_svg(tree, title=title)
 
+    def chart_words(self, kind: str, rows: list[tuple[str, float]],
+                    left_out: int = 0) -> Description:
+        """The chart in words, with a line for whatever it does not show."""
+        words = chartsvg.chart_words(from_chart_data({
+            "kind": kind.lower(), "title": f"{kind} of selection",
+            "categories": [n for n, _v in rows], "values": [v for _n, v in rows]}))
+        long = [words.long]
+        hidden = (sum(v <= 0 for _n, v in rows)
+                  if kind in ("Treemap", "Sunburst") else 0)
+        if hidden:
+            long.append(f"{hidden} {'item is' if hidden == 1 else 'items are'} "
+                        "not drawn: zero or below.")
+        if left_out:
+            long.append(_left_out_note(left_out))
+        return Description(words.summary, "\n".join(long), words.table)
+
     # --- actions ----------------------------------------------------------- #
 
+    def _say(self, text: str, kind: Kind) -> None:
+        announcer_for(self._win).say(text, kind, source=self, show=self._status.setText)
+
     def refresh(self) -> None:
+        self._redraw(speak=True)
+
+    def _redraw(self, speak: bool) -> None:
         rows = self._read_rows()
         kind = self._kind.currentText()
         self._svg = self.chart_svg(kind, rows)
-        if not rows:
-            self._status.setText(_EMPTY_NOTE)
+        if rows:
+            r1, _c1, r2, _c2 = self._win._selected_bounds()
+            left_out = r2 - r1 + 1 - len(rows)
+            self._words = self.chart_words(kind, rows, left_out)
+            summary = self._words.summary
+            if speak:
+                self._say(summary, RESULT)
+            if left_out:
+                self._status.setText(f"{summary}. {_left_out_note(left_out)}")
+            else:
+                self._status.setText(summary)
         else:
-            self._status.setText(f"{len(rows)} value(s) — {kind}")
-        if self._preview is not None and self._svg:
+            self._words = None
+            summary = _EMPTY_NOTE
+            if speak:
+                self._no_chart()
+            else:
+                self._status.setText(_EMPTY_NOTE)
+        if self._preview is not None:
+            self._preview.setAccessibleName(f"{kind} of selection")
+            set_description(self._preview, summary)
             try:
                 self._preview.load(bytearray(self._svg, "utf-8"))
             except Exception:
                 pass
 
+    def _no_chart(self) -> bool:
+        """Say so when there is no chart to act on."""
+        if self._words is not None:
+            return False
+        self._say("Error: no numbers are selected", ERROR)
+        return True
+
+    def _open_data(self) -> None:
+        if not self._no_chart():
+            open_chart_data(self._win, f"{self._kind.currentText()} of selection",
+                            self._words, self)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        """Enter on the preview opens its data, as on a chart in the grid."""
+        if (event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                and self._preview is not None and self.focusWidget() is self._preview):
+            event.accept()
+            self._open_data()
+            return
+        super().keyPressEvent(event)
+
     def _save_svg(self) -> None:
-        if not self._svg:
-            self._status.setText("Nothing to save yet — Refresh first.")
+        if self._no_chart():
             return
         path, _flt = QFileDialog.getSaveFileName(
             self, "Save chart SVG", "chart.svg", "SVG image (*.svg)")
@@ -427,7 +524,10 @@ class BusinessChartDialog(QDialog):
             return
         if not path.lower().endswith(".svg"):
             path += ".svg"
-        Path(path).write_text(self._svg, encoding="utf-8")
-        self._status.setText(f"Saved SVG -> {path}")
-        if hasattr(self._win, "_set_status"):
-            self._win._set_status(f"business chart -> {path}")
+        try:
+            Path(path).write_text(self._svg, encoding="utf-8")
+        except OSError as exc:
+            self._say(f"Error: not saved. {exc.strerror or 'The file cannot be written'}",
+                      ERROR)
+            return
+        self._say(f"Saved {Path(path).name}", RESULT)
