@@ -238,6 +238,7 @@ def test_clusters_differ_by_shape_and_name_not_only_by_color(win, graph):
         "Cluster 1", "Cluster 2", "Cluster 3"}
     assert {row[0] for row in graph._canvas.words.table.rows} == {
         "Cluster 1", "Cluster 2", "Cluster 3"}
+    assert "Cluster 1 has 2 points." in graph._canvas.words.long
 
 
 def test_a_third_column_shows_as_size_and_is_in_the_table(win, graph):

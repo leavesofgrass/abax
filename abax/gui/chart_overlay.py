@@ -152,16 +152,20 @@ class ChartOverlay(QWidget):
     def update_render(self, chart, pixmap, rendered, backend: str,
                       error: "str | None") -> None:
         """Adopt a fresh render (the live chart object may have been rebuilt by undo)."""
+        # The same SVG holds the same words. Finding them again would nearly
+        # double the time each edit costs a large chart.
+        same = backend == "svg" and rendered is not None and rendered == self.rendered
         self.chart = chart
         self.pixmap = pixmap
         self.rendered = rendered
         self.backend_used = backend
         self.error = error
         self.setAccessibleName(chart_name(chart))
-        try:
-            set_description(self, self._manager.words(chart).summary)
-        except Exception as exc:  # noqa: BLE001 - words must not break the paint
-            set_description(self, f"Error: {exc}")
+        if not same:
+            try:
+                set_description(self, self._manager.words(chart).summary)
+            except Exception as exc:  # noqa: BLE001 - words must not break the paint
+                set_description(self, f"Error: {exc}")
         self.resize(max(1, int(chart.width)), max(1, int(chart.height)))
         self.update()
 

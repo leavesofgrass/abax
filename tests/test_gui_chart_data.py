@@ -179,6 +179,18 @@ def test_an_embedded_chart_is_named_and_described(win):
     assert "50" in overlay.accessibleDescription()
 
 
+def test_an_edit_elsewhere_does_not_describe_the_chart_again(win, monkeypatch):
+    _chart, overlay = _insert(win)
+    asked = []
+    words = win._chart_overlays.words
+    monkeypatch.setattr(win._chart_overlays, "words",
+                        lambda chart: asked.append(chart) or words(chart))
+    win._commit_cell(20, 5, "7")
+    assert asked == []
+    win._commit_cell(4, 0, "-50")
+    assert len(asked) == 1 and "50" in overlay.accessibleDescription()
+
+
 @pytest.mark.parametrize("kind, source, name", [
     ("line", "A1:A5", "Line chart of A1 to A5"),
     ("qq", "A1:A5", "Normal Q-Q plot of A1 to A5"),
@@ -280,12 +292,14 @@ def test_a_moved_chart_stays_in_view(win):
 
 
 def test_keys_on_a_chart_never_reach_the_grid(win):
-    _chart, overlay = _insert(win)
+    chart, overlay = _insert(win)
+    place = chart.anchor
     win._table.setCurrentCell(1, 0)
     for key, text in ((Key.Key_Delete, ""), (Key.Key_5, "5"), (Key.Key_Down, ""),
                       (Key.Key_Home, "")):
         press(overlay, key, text)
     assert win._doc.workbook.sheet.get_raw(1, 0) == "2"
+    assert chart.anchor == place                          # a move needs Ctrl
     assert (win._table.currentRow(), win._table.currentColumn()) == (1, 0)
     assert win._table.state() != win._table.State.EditingState
 
@@ -383,6 +397,18 @@ def test_next_chart_brings_the_chart_into_view(win):
     assert not port.intersects(overlay.geometry())
     win.focus_next_chart()
     assert port.contains(overlay.geometry())
+
+
+def test_next_chart_is_not_left_under_frozen_rows(win):
+    win.show()
+    chart, overlay = _insert(win)
+    chart.anchor = (60, 2)
+    win.refresh_table()
+    win._frozen.freeze(4, 0)
+    bar = win._table.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    win.focus_next_chart()
+    assert overlay.y() >= sum(win._table.rowHeight(r) for r in range(4)) > 0
 
 
 def test_next_chart_says_when_there_is_none(win):
