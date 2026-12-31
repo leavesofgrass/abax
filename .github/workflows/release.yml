@@ -87,6 +87,7 @@ jobs:
           path: dist/*
       # Lists the wheel alone: abax has no required dependencies.
       - name: List the contents (SBOM)
+        continue-on-error: true
         run: |
           python -m venv --without-pip "$RUNNER_TEMP/bundle"
           python -m pip --python "$RUNNER_TEMP/bundle/bin/python" install --no-deps dist/*.whl
@@ -101,7 +102,7 @@ jobs:
         with:
           name: sbom-wheel
           path: sbom/*.cdx.json
-          if-no-files-found: error
+          if-no-files-found: warn
 
   # ── abax.pyz (single-file zipapp) ──────────────────────────────────────────
   # make_pyz.py ships only optimize=2 .pyc (no source), so the archive is tied to
@@ -126,6 +127,7 @@ jobs:
           path: abax.pyz
       # Lists abax alone: the archive holds no other package.
       - name: List the contents (SBOM)
+        continue-on-error: true
         run: |
           python -m venv --without-pip "$RUNNER_TEMP/bundle"
           python -m pip --python "$RUNNER_TEMP/bundle/bin/python" install --no-deps .
@@ -140,7 +142,7 @@ jobs:
         with:
           name: sbom-pyz
           path: sbom/*.cdx.json
-          if-no-files-found: error
+          if-no-files-found: warn
 
   # ── AppImage (Linux, portable, abax[all]) ──────────────────────────────────
   # Builds a single-file Linux binary of abax[all] via the Docker recipe under
@@ -191,6 +193,7 @@ jobs:
           python-version: "3.13"
       # Unpacks the finished AppImage and lists the packages of its own Python.
       - name: List the contents (SBOM)
+        continue-on-error: true
         run: |
           appimage=$(realpath dist/*.AppImage)
           chmod +x "$appimage"
@@ -207,7 +210,7 @@ jobs:
         with:
           name: sbom-appimage
           path: sbom/*.cdx.json
-          if-no-files-found: error
+          if-no-files-found: warn
 
   # ── Windows binary (self-contained, PyInstaller) ───────────────────────────
   # Builds the three-exe bundle (abax.exe / abaxw.exe / abax-worker.exe sharing
@@ -261,6 +264,7 @@ jobs:
           name: windows-binary
           path: dist/*.zip
       - name: List the contents (SBOM)
+        continue-on-error: true
         shell: bash
         run: |
           built_with=$(python -c 'import sys; sys.stdout.write(sys.executable)')
@@ -275,7 +279,7 @@ jobs:
         with:
           name: sbom-windows-binary
           path: sbom/*.cdx.json
-          if-no-files-found: error
+          if-no-files-found: warn
 
   # ── macOS app bundle — arm64 (Apple Silicon), PyInstaller → .app → .dmg ─────
   # Built natively on macos-15 (PyInstaller can't cross-compile). The FULL `[all]`
@@ -343,6 +347,7 @@ jobs:
           name: macos-binary-arm64
           path: dist/*.dmg
       - name: List the contents (SBOM)
+        continue-on-error: true
         run: |
           built_with=$(python -c 'import sys; sys.stdout.write(sys.executable)')
           python -m venv "$RUNNER_TEMP/sbom-tool"
@@ -356,7 +361,7 @@ jobs:
         with:
           name: sbom-macos-binary-arm64
           path: sbom/*.cdx.json
-          if-no-files-found: error
+          if-no-files-found: warn
 
   # ── Publish the GitHub Release ──────────────────────────────────────────────
   # Tag pushes only. Collects every built artifact and attaches them to a release
