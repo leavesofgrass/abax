@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import math
 import re
 import zipfile
 from pathlib import Path
@@ -154,6 +155,10 @@ def _read_cells(ws, notes: _Notes):
                 notes.add("cell with mixed text style", "loaded in one style",
                           _place(ws, cell))
             raw = str(value)     # openpyxl returns formulas as "=..."
+            if cell.data_type == "f" and "_xlfn." in raw:
+                # Excel marks a function newer than the file format this way.
+                notes.add("newer Excel formula", "loaded but may not work",
+                          _place(ws, cell))
             if cell.data_type == "s":
                 # Excel keeps text as text; abax reads a cell by what it says.
                 if raw.startswith("="):
@@ -206,15 +211,35 @@ def _note_sheet_features(ws, notes: _Notes) -> None:
         notes.add("filter", "not loaded", f"{here}!{ws.auto_filter.ref}")
     if ws.protection.sheet:
         notes.add("sheet lock", "not loaded", here)
-    if ws.print_area or ws.print_title_rows or ws.print_title_cols:
+    if (ws.print_area or ws.print_title_rows or ws.print_title_cols
+            or _has_page_layout(ws)):
         notes.add("print setting", "not loaded", here)
+    if ws.sheet_properties.tabColor is not None:
+        notes.add("sheet tab color", "not loaded", here)
     notes.add("pivot table", "loaded as plain cells", here,
               len(getattr(ws, "_pivots", ())))
     notes.add("defined name", "not loaded", here, len(ws.defined_names))
 
 
+def _has_page_layout(ws) -> bool:
+    """True when ``ws`` has a header, a footer, a page break or a set orientation."""
+    for name in ("oddHeader", "oddFooter", "evenHeader", "evenFooter",
+                 "firstHeader", "firstFooter"):
+        part = getattr(ws, name, None)
+        if part is not None and any(
+                getattr(getattr(part, side, None), "text", None)
+                for side in ("left", "center", "right")):
+            return True
+    if any(len(getattr(ws, name, None) or ()) for name in ("row_breaks", "col_breaks")):
+        return True
+    return ws.page_setup.orientation == "landscape"      # portrait is the default
+
+
 def _note_workbook_features(wb_x, notes: _Notes) -> None:
-    names = [n for n in wb_x.defined_names if not n.startswith("_xlnm.")]
+    security = getattr(wb_x, "security", None)
+    if security is not None and (security.lockStructure or security.lockWindows):
+        notes.add("workbook lock", "not loaded")
+    names =[n for n in wb_x.defined_names if not n.startswith("_xlnm.")]
     notes.add("defined name", "not loaded", names[0] if names else "", len(names))
     notes.add("link to another workbook", "not loaded", "",
               len(getattr(wb_x, "_external_links", ())))
@@ -320,6 +345,11 @@ def save_xlsx(wb: Workbook, path: str | Path, *, values: bool = False) -> None:
                     ws.cell(row=r + 1, column=c + 1, value=_coerce(val))
                 else:
                     val = _excel_raw(cell)
+                    if isinstance(val, float) and not math.isfinite(val):
+                        # openpyxl writes an empty cell for these, without a word.
+                        val = cell.raw
+                        notes.add("number", "saved as text, Excel has no such number",
+                                  f"{sheet.name}!{to_a1(r, c)}")
                     ws.cell(row=r + 1, column=c + 1, value=val)
                 if isinstance(val, str) and len(val) > _MAX_TEXT:
                     notes.add("text", f"cut to {_MAX_TEXT} characters",
