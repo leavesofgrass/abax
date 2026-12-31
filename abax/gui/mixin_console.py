@@ -57,10 +57,10 @@ class ConsoleMixin:
 
     _ISOLATION_ORDER = ("off", "restricted", "isolated", "strict")
     _ISOLATION_LABELS = {
-        "off": "&Off — in-process (no isolation)",
-        "restricted": "&Restricted — AST-allowlisted worker (blocks OS access)",
-        "isolated": "&Isolated — worker + resource limits (default)",
-        "strict": "&Strict — OS sandbox (no network, scratch-only writes)",
+        "off": "&Off, code runs inside abax",
+        "restricted": "&Restricted, own process, no OS access",
+        "isolated": "&Isolated, own process with limits (default)",
+        "strict": "&Strict, OS sandbox, no network, writes to a scratch folder only",
     }
 
     def _build_isolation_menu(self, menu) -> None:
@@ -107,19 +107,17 @@ class ConsoleMixin:
                 pass
             self._macro_bridge = None
         if level == "off":
-            self._set_status("code isolation: OFF — code runs in-process, no "
-                             "worker or limits (not a security boundary)", RESULT)
+            self._set_status("code isolation: off, no limits on code", RESULT)
+        elif level == "restricted":
+            self._set_status("code isolation: restricted, no OS access", RESULT)
         elif level == "isolated":
-            self._set_status("code isolation: ISOLATED — out-of-process worker + "
-                             "resource limits (crash isolation, not a boundary)", RESULT)
-        else:  # strict
-            strat = _sandbox.select_confinement()
-            if strat.available():
-                self._set_status(f"code isolation: STRICT — {strat.describe()}", RESULT)
-            else:
-                self._set_status("code isolation: STRICT — but no OS confinement "
-                                 "is available here, so code execution will "
-                                 "refuse to run (fail-closed).", RESULT)
+            self._set_status(
+                "code isolation: isolated, own process, not a security boundary", RESULT)
+        elif _sandbox.select_confinement().available():
+            self._set_status("code isolation: strict, no network", RESULT)
+        else:
+            self._set_status(
+                "strict isolation, code cannot run here, no OS sandbox", RESULT)
 
     def cycle_code_isolation(self) -> None:
         """Cycle the code-isolation level off → isolated → strict → off (the

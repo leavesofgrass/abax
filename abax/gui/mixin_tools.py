@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .announce import ERROR, RESULT, Kind
+from .mixin_document import counted
 
 _RECALC_DIALOG_CELLS = 20_000   # from this many cells, recalculating shows progress
 
@@ -32,10 +33,10 @@ class ToolsMixin:
             wb.calc_max_change = float(getattr(self._settings, "calc_max_change", 0.001))
             iters, converged = wb.recalculate_iterative()
             self.refresh_table()
-            text = f"iterative recalc: {iters} pass(es), "
+            passes = counted(iters, "pass", "passes")
             if converged:
-                return text + "converged", RESULT
-            return f"Error: {text}did NOT converge (hit the cap)", ERROR
+                return f"recalculated, settled in {passes}", RESULT
+            return f"Error: not settled after {passes}", ERROR
         # Large sheets: a cancellable progress dialog (F9 can be aborted). The
         # cancellation is cooperative — QProgressDialog pumps its own events on
         # setValue(), so the Cancel button registers between chunks (no threads).
@@ -43,7 +44,7 @@ class ToolsMixin:
         if total >= _RECALC_DIALOG_CELLS:
             from ._qtcompat import QProgressDialog, Qt
 
-            dlg = QProgressDialog("Recalculating…", "Cancel", 0, total, self)
+            dlg = QProgressDialog("Recalculating...", "Cancel", 0, total, self)
             dlg.setWindowModality(Qt.WindowModality.WindowModal)
             dlg.setMinimumDuration(0)
 
@@ -55,7 +56,7 @@ class ToolsMixin:
             dlg.close()
             self.refresh_table()
             if not completed:
-                return "recalc cancelled (sheet stays dirty)", RESULT
+                return "recalculation canceled, not finished", RESULT
             return "recalculated", RESULT
         wb.recalculate()
         self.refresh_table()
@@ -72,7 +73,7 @@ class ToolsMixin:
         wb.set_calc_mode(new)
         self.refresh_table()  # switching to auto flushes deferred edits
         if new == "manual":
-            self._set_status("calculation: MANUAL — press F9 to recalculate", RESULT)
+            self._set_status("calculation: manual, F9 recalculates", RESULT)
         else:
             self._set_status("calculation: automatic", RESULT)
 
@@ -124,7 +125,7 @@ class ToolsMixin:
         entries = mgr.entries() if mgr is not None else []
         actions = {}
         for i, e in enumerate(entries):
-            mark = "📌 " if e.pinned else ""
+            mark = "pinned, " if e.pinned else ""
             actions[f"{i + 1}. {mark}{e.label}"] = (
                 lambda t=e.text: self._paste_history_text(t))
         return actions
@@ -191,7 +192,7 @@ class ToolsMixin:
                 qv = float(q) if isinstance(q, (int, float)) and not isinstance(q, bool) else 0.0
                 samples.append(complex(float(i), qv))
         if not samples:
-            self._set_status("Error: select I (and Q) columns of numbers", ERROR)
+            self._set_status("Error: select I numbers, or I and Q", ERROR)
             return
         from ..core.science.svgaccess import make_accessible
 
@@ -206,8 +207,9 @@ class ToolsMixin:
         if not path:
             return
         Path(path).write_text(svg, encoding="utf-8")
-        self._set_status(f"{len(samples)} symbols, {iq.power_dbfs(samples):.1f} dBFS "
-                         f"-> {Path(path).name}", RESULT)
+        self._set_status(
+            f"saved {Path(path).name}, {counted(len(samples), 'symbol')}, "
+            f"{iq.power_dbfs(samples):.1f} dBFS", RESULT)
 
     def export_smith_svg(self) -> None:
         """Prompt for a load Z and Z0, then export a Smith chart as a standalone SVG."""
@@ -216,11 +218,11 @@ class ToolsMixin:
         from ._qtcompat import QFileDialog, QInputDialog
         from ..core.science import rf, smithsvg
 
-        zt, ok = QInputDialog.getText(self, "Smith chart", "Load Z = R+jX (Ω):",
+        zt, ok = QInputDialog.getText(self, "Smith chart", "Load Z in ohms, as R+jX:",
                                       text="75+25j")
         if not ok:
             return
-        z0t, ok2 = QInputDialog.getText(self, "Smith chart", "System Z0 (Ω):",
+        z0t, ok2 = QInputDialog.getText(self, "Smith chart", "System Z0 in ohms:",
                                         text="50")
         if not ok2:
             return
@@ -228,8 +230,7 @@ class ToolsMixin:
             zl = complex(zt.replace(" ", "").replace("i", "j"))
             z0 = float(z0t)
         except (ValueError, TypeError):
-            self._set_status(
-                "Error: enter Z as R+jX (e.g. 75+25j) and a numeric Z0", ERROR)
+            self._set_status("Error: enter Z like 75+25j, Z0 a number", ERROR)
             return
         svg = smithsvg.smith_svg([zl], z0=z0, show_vswr=True,
                                  title=f"Z = {zl.real:g}{zl.imag:+g}j on {z0:g}Ω")
@@ -239,7 +240,7 @@ class ToolsMixin:
             return
         Path(path).write_text(svg, encoding="utf-8")
         vswr = rf.vswr_from_gamma(abs(rf.reflection_coefficient(zl, z0)))
-        self._set_status(f"VSWR {vswr:.2f}:1 -> {Path(path).name}", RESULT)
+        self._set_status(f"saved {Path(path).name}, VSWR {vswr:.2f} to 1", RESULT)
 
     def compare_workbook(self) -> None:
         """Diff the current workbook against another file into a new 'Diff' sheet."""
@@ -331,7 +332,7 @@ class ToolsMixin:
         wb.active = len(wb.sheets) - 1
         self._doc.mark_dirty()
         self.refresh_table()
-        self._set_status(f"profiled {len(stats)} column(s)", RESULT)
+        self._set_status(f"profiled {counted(len(stats), 'column')}", RESULT)
 
     def export_chart_svg(self) -> None:
         """Export the selected numeric range as an SVG chart (scatter if 2 columns)."""
@@ -350,7 +351,7 @@ class ToolsMixin:
             if vals:
                 cols.append(vals)
         if not cols:
-            self._set_status("select some numeric cells to chart", RESULT)
+            self._set_status("Error: select numbers to chart first", ERROR)
             return
         if len(cols) >= 2:
             n = min(len(cols[0]), len(cols[1]))
@@ -496,8 +497,10 @@ class ToolsMixin:
             f"Frequency: {res['frequency_mhz']:g} MHz\n"
             f"Segments: {res['n_segments']}\n"
             f"Feed impedance: {z.real:.2f} {'+' if z.imag >= 0 else '-'} "
-            f"j{abs(z.imag):.2f} Ω")
-        self._set_status(f"PyNEC: Zin = {z.real:.1f}{z.imag:+.1f}j ohms", RESULT)
+            f"j{abs(z.imag):.2f} ohms")
+        self._set_status(
+            f"feed impedance {z.real:.1f} {'plus' if z.imag >= 0 else 'minus'} "
+            f"j{abs(z.imag):.1f} ohms", RESULT)
 
     def show_signal_tool(self) -> None:
         from .dialogs.signal_dialog import SignalDialog
@@ -570,7 +573,8 @@ class ToolsMixin:
             return
         self._doc.mark_dirty()
         self._set_status(
-            f"table {name.strip()}: use ={name.strip()}[{headers[0]}] in formulas", RESULT)
+            f"table {name.strip()} made, formulas can use {name.strip()}[{headers[0]}]",
+            RESULT)
 
     def show_pivot_sidebar(self) -> None:
         """Toggle the drag-drop PivotTable Fields dock (create once, reuse)."""
@@ -661,7 +665,7 @@ class ToolsMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         self._refresh_undo_history()
-        self._set_status(f"inserted {chart.kind} chart {chart.id} ({chart.source})", RESULT)
+        self._set_status(f"inserted {chart.kind} chart {chart.id}, data {chart.source}", RESULT)
 
     def edit_embedded_chart(self, chart) -> None:
         """Reopen the chart dialog against ``chart`` and apply (one undo step)."""
@@ -746,10 +750,13 @@ class ToolsMixin:
         self._eq_dialog.raise_()
 
     def set_number_format(self, spec: str) -> None:
+        from ..core.format.cellformat import FORMATS
+
         r1, c1, r2, c2 = self._selected_bounds()
         sheet = self._doc.workbook.sheet
+        label = f"number format: {dict(FORMATS).get(spec, spec)}"   # as in the menu
         # Checkpoint before mutating so Ctrl+Z reverts the format change.
-        self._doc.checkpoint(f"number format: {spec}")
+        self._doc.checkpoint(label)
         for r in range(r1, r2 + 1):
             for c in range(c1, c2 + 1):
                 if spec == "general":
@@ -759,7 +766,7 @@ class ToolsMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         self._refresh_undo_history()
-        self._set_status(f"number format: {spec}", RESULT)
+        self._set_status(label, RESULT)
 
     def _fill_series_selection(self) -> None:
         from ..core.fill import fill_series

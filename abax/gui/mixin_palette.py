@@ -7,29 +7,31 @@ from .announce import RESULT
 
 class PaletteMixin:
     def _shortcut_actions(self) -> dict:
-        """A ``{"Menu > Action    -    Shortcut": action.trigger}`` mapping over
-        every menu action that has a keyboard shortcut — powers the searchable
+        """A ``{"Action, Shortcut, Menu": action.trigger}`` mapping over every
+        menu action that has a keyboard shortcut — powers the searchable
         shortcuts dialog (which also launches the action).
 
-        Labels stay pure ASCII: the OpenDyslexic accessibility font has no glyphs
-        for ``>``/``-``, so Qt would fall back to a CJK font and render them as
-        overlapping full-width characters."""
+        The name and its keys come first, for speech and a Braille line; the
+        menus follow, outermost first. Labels stay pure ASCII: the OpenDyslexic
+        accessibility font lacks many symbols, so Qt would fall back to a CJK
+        font and render them as overlapping full-width characters."""
         out: dict = {}
 
-        def walk(menu, prefix: str) -> None:
+        def walk(menu, path: tuple) -> None:
             for act in menu.actions():
+                name = act.text().replace("&", "")
                 sub = act.menu()
                 if sub is not None:
-                    walk(sub, f"{prefix}{act.text().replace('&', '')} > ")
+                    walk(sub, (*path, name))
                     continue
                 sc = act.shortcut().toString()
-                if sc and act.text():
-                    out[f"{prefix}{act.text().replace('&', '')}    -    {sc}"] = act.trigger
+                if sc and name:
+                    out[", ".join((name, sc, *path))] = act.trigger
 
         for menu_action in self.menuBar().actions():
             menu = menu_action.menu()
             if menu is not None:
-                walk(menu, f"{menu_action.text().replace('&', '')} > ")
+                walk(menu, (menu_action.text().replace("&", ""),))
         return out
 
     def show_shortcuts(self) -> None:
@@ -81,12 +83,11 @@ class PaletteMixin:
         url = "https://leavesofgrass.github.io/abax/"
         if QDesktopServices is not None and QUrl is not None:
             QDesktopServices.openUrl(QUrl(url))
-            self._set_status(f"opened documentation: {url}", RESULT)
         else:  # stripped build without QtGui URL handling — fall back to the OS
             import webbrowser
 
             webbrowser.open(url)
-            self._set_status(f"opened documentation: {url}", RESULT)
+        self._set_status("documentation opened in your browser", RESULT)
 
     def show_command_palette(self) -> None:
         from .command_palette import CommandPalette
@@ -137,7 +138,7 @@ class PaletteMixin:
             "Goal seek...": self.show_goal_seek,
             "Compare workbook...": self.compare_workbook,
             "Export as HTML report...": self.export_html_report,
-            "I/Q constellation -> SVG": self.export_iq_svg,
+            "I/Q constellation as SVG": self.export_iq_svg,
             "Solve NEC deck (PyNEC)...": self.solve_nec_pynec,
             "Open selection in pandas...": self.show_dataframe,
             "Recode / clean column...": self.show_recode,
@@ -153,8 +154,8 @@ class PaletteMixin:
             "Formula manager...": self.show_formula_browser,
             "Show/hide calculator": self.toggle_calculator,
             "Calculator program memory (record / run)...": self.show_program_panel,
-            "Get cell value -> calculator": self.cell_to_calc,
-            "Send calculator value -> cell": self.calc_to_cells,
+            "Get cell value into calculator": self.cell_to_calc,
+            "Send calculator value to cell": self.calc_to_cells,
             "Terminal...": self.show_terminal,
             "Matrix tool...": self.show_matrix_tool,
             "File manager...": self.show_file_manager,
@@ -164,7 +165,7 @@ class PaletteMixin:
             "Smith chart...": self.show_smith_chart,
             "Circuit calculator (Ohm / RC / resonance)...": self.show_circuit_calculator,
             "RF exposure estimate (MPE)...": self.show_rf_exposure,
-            "Smith chart -> SVG...": self.export_smith_svg,
+            "Smith chart as SVG...": self.export_smith_svg,
             "RF reference (bands / CTCSS)...": self.show_rf_reference,
             "Antenna pattern...": self.show_antenna_pattern,
             "Antenna modeler...": self.show_antenna_modeler,

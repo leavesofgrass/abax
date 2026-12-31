@@ -23,6 +23,7 @@ from ._qtcompat import (
     QVBoxLayout,
 )
 from .announce import ERROR, PROGRESS, RESULT
+from .mixin_document import counted
 
 _OPEN_FILTER = (
     "Spreadsheets (*.csv *.tsv *.tab *.xlsx *.ods *.xml *.json *.abax *.md "
@@ -39,6 +40,9 @@ _SAVE_FILTER = (
     "XML Spreadsheet (*.xml);;Markdown (*.md);;Jupyter notebook (*.ipynb);;"
     "R data.frame (*.R);;All files (*)"
 )
+
+
+_DELIMITER_WORDS = {",": "comma", "\t": "tab", ";": "semicolon", "|": "vertical bar"}
 
 
 def _note_count(notes) -> str:
@@ -246,7 +250,7 @@ class DocumentIOMixin:
             # lifecycle (see `abax/gui/mixin_macros.py`), and they share the one
             # bridge, which drives one worker process and cannot be re-entered.
             self._set_status(
-                "Error: another background operation is already running", ERROR)
+                "Error: another task is still running", ERROR)
             return
         from ._qtcompat import QApplication, Qt, QThread
 
@@ -348,7 +352,7 @@ class DocumentIOMixin:
         if prof.approx_rows > 50000:
             n, ok = QInputDialog.getInt(
                 self, "Large CSV",
-                f"~{prof.approx_rows:,} rows detected.\nRows to import (0 = all):",
+                f"About {prof.approx_rows:,} rows detected.\nRows to import (0 = all):",
                 100000, 0, 5_000_000)
             if not ok:
                 return
@@ -370,9 +374,10 @@ class DocumentIOMixin:
         self._remember_recent(path)
         self.refresh_table()
         self._update_title()
+        between = _DELIMITER_WORDS.get(prof.delimiter, prof.delimiter)
         self._set_status(
-            f"imported {len(prof.columns)} cols (delim {prof.delimiter!r}, "
-            f"~{prof.approx_rows:,} rows)", RESULT)
+            f"imported {counted(len(prof.columns), 'column')}, "
+            f"about {counted(prof.approx_rows, 'row')}, {between} separated", RESULT)
 
     def import_from_url(self, url: str | None = None) -> None:
         """Download a data file from a URL and open it.
@@ -391,7 +396,7 @@ class DocumentIOMixin:
 
         if url is None:
             url, ok = QInputDialog.getText(
-                self, "Import from URL", "URL (CSV, JSON, Excel, Parquet, …):")
+                self, "Import from URL", "URL (CSV, JSON, Excel, Parquet or other):")
             if not ok or not url.strip():
                 return
         url = url.strip()
@@ -439,12 +444,12 @@ class DocumentIOMixin:
 
     def _grid_import_succeeded(self, grid, label: str) -> None:
         if not grid:
-            self._set_status(f"{label}: nothing to import", RESULT)
+            self._set_status(f"nothing to import from {label}", RESULT)
             return
         self._doc = self._doc_from_grid(grid)
         self.refresh_table()
         self._update_title()
-        self._set_status(f"imported {len(grid)} row(s) from {label}", RESULT)
+        self._set_status(f"imported {counted(len(grid), 'row')} from {label}", RESULT)
 
     def import_web_table(self, url: str | None = None) -> None:
         """Fetch a web page and import its largest HTML ``<table>`` as a sheet."""
@@ -504,7 +509,7 @@ class DocumentIOMixin:
             QMessageBox.information(
                 self, "Database import",
                 "No database driver is installed. Add the optional 'database' feature "
-                "(PostgreSQL: psycopg, MySQL: PyMySQL) from Edit → Preferences → "
+                "(PostgreSQL: psycopg, MySQL: PyMySQL) from Edit, Preferences, "
                 "Manage optional features, then try again. (Run 'abax doctor' to check.)")
             return
         dsn, ok = QInputDialog.getText(
@@ -531,7 +536,7 @@ class DocumentIOMixin:
         from ._qtcompat import QInputDialog
 
         if not tables:
-            self._set_status("database: no tables found", RESULT)
+            self._set_status("no tables found in the database", RESULT)
             return
         table, ok = QInputDialog.getItem(
             self, "Import from database", "Table:", list(tables), 0, False)

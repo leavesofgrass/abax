@@ -117,13 +117,13 @@ def _answer(monkeypatch, text):
 def test_an_error_interrupts_and_says_error_first(rig, monkeypatch):
     _answer(monkeypatch, "???")
     rig.win.show_goto()
-    assert rig.posted == [("Error: can't parse target: ???", True)]
-    assert rig.shown() == "Error: can't parse target: ???"
+    assert rig.posted == [("Error: not a cell or range: ???", True)]
+    assert rig.shown() == "Error: not a cell or range: ???"
 
 
 def test_a_result_is_spoken_and_waits_its_turn(rig):
     rig.win.copy_selection()
-    assert rig.posted == [("copied 1x1", False)]
+    assert rig.posted == [("copied 1 row, 1 column", False)]
 
 
 def test_a_cut_is_one_message(rig):
@@ -142,16 +142,16 @@ def test_errors_only_silences_results_and_keeps_errors(make, monkeypatch):
     rig = make(announce_level="errors").show()
     rig.win.copy_selection()
     assert rig.posted == []
-    assert rig.shown() == "copied 1x1"
+    assert rig.shown() == "copied 1 row, 1 column"
     _answer(monkeypatch, "???")
     rig.win.show_goto()
-    assert rig.posted == [("Error: can't parse target: ???", True)]
+    assert rig.posted == [("Error: not a cell or range: ???", True)]
 
 
 @pytest.mark.parametrize("action, said", [
     ("merge_selection", "Error: select two or more cells to merge"),
     ("unmerge_selection", "Error: no merged cells in the selection"),
-    ("export_iq_svg", "Error: select I (and Q) columns of numbers"),
+    ("export_iq_svg", "Error: select I numbers, or I and Q"),
 ])
 def test_a_command_that_cannot_run_is_an_error_even_at_errors_only(make, action, said):
     rig = make(announce_level="errors").show()
@@ -209,7 +209,7 @@ def test_a_recalculation_that_does_not_settle_is_an_error(make, monkeypatch):
                         lambda: (100, False))
     rig.win._recalculate()
     (text, assertive), = rig.posted
-    assert assertive and text.startswith("Error: iterative recalc: 100 pass(es)")
+    assert assertive and text.startswith("Error: not settled after 100 passes")
 
 
 @pytest.mark.parametrize("seconds, spoken", [

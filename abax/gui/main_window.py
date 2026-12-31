@@ -115,7 +115,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._restore_window_state()
         if not self._report_start_problem():
             self._set_status(
-                "Ctrl+Shift+P: all commands   ·   F1: shortcuts   ·   Ctrl+K: calculator",
+                "F1 shortcuts, Ctrl+Shift+P all commands, Ctrl+K calculator",
                 ECHO)
         self._built = True
         # The calculator is NOT auto-opened on launch — open it on demand (Ctrl+K).
@@ -154,7 +154,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         # range like ``B2:D9``) and press Enter to jump there, as in Excel/gnumeric.
         self._name_box = QLineEdit(self)
         self._name_box.setAccessibleName("Name box")
-        self._name_box.setToolTip("Cell reference — type e.g. B12 and press Enter to go there")
+        self._name_box.setToolTip("Cell reference: type one, such as B12, and press Enter to go there")
         self._name_box.setFixedWidth(84)
         self._name_box.setPlaceholderText("A1")
         self._name_box.returnPressed.connect(self._goto_name_box)
@@ -209,8 +209,8 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         hh, vh = self._table.horizontalHeader(), self._table.verticalHeader()
         hh.sectionHandleDoubleClicked.connect(self._table.resizeColumnToContents)
         vh.sectionHandleDoubleClicked.connect(self._table.resizeRowToContents)
-        hh.setToolTip("Right-click for sort · filter · insert · delete · autofit")
-        vh.setToolTip("Right-click to insert / delete rows · autofit")
+        hh.setToolTip("Right-click for sort, filter, insert, delete, autofit")
+        vh.setToolTip("Right-click for insert, delete, autofit")
         # Right-click on the cells -> the sheet context menu (clipboard / structure /
         # formatting / data tools), wired to the same actions as the menu bar.
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -433,8 +433,8 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._act(m_freeze, "&Unfreeze", lambda: self._freeze("none"))
         m_view.addSeparator()
         self._reg_icon(self._act(m_view, "&Calculator", self.toggle_calculator, "Ctrl+K"), "hp16c")
-        self._act(m_view, "Get cell value -> calculator", self.cell_to_calc, "Ctrl+Shift+G")
-        self._act(m_view, "Send calculator value -> cell", self.calc_to_cells, "Ctrl+Shift+H")
+        self._act(m_view, "Get cell value into calculator", self.cell_to_calc, "Ctrl+Shift+G")
+        self._act(m_view, "Send calculator value to cell", self.calc_to_cells, "Ctrl+Shift+H")
         self._reg_icon(self._act(m_view, "&Terminal", self.show_terminal, "Ctrl+`"), "terminal")
         self._reg_icon(self._act(m_view, "&Python console", self.show_pyconsole, "Ctrl+Shift+Y"), "python")
         self._act(m_view, "Clip&board history", self.show_clipboard, "Ctrl+Shift+V")
@@ -481,13 +481,13 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._act(m_rows, "Append row (end)", self.append_row)
         self._act(m_rows, "Append column (end)", self.append_column)
         m_rows.addSeparator()
-        self._reg_icon(self._act(m_rows, "&Delete row(s)", self.delete_row, "Ctrl+-"), "delete_row")
-        self._reg_icon(self._act(m_rows, "Delete &column(s)", self.delete_column), "delete_col")
+        self._reg_icon(self._act(m_rows, "&Delete rows", self.delete_row, "Ctrl+-"), "delete_row")
+        self._reg_icon(self._act(m_rows, "Delete &columns", self.delete_column), "delete_col")
         m_insert.addSeparator()
         self._act(m_insert, "&Function (Formula manager)...", self.show_formula_browser, "Shift+F3")
         self._reg_icon(self._act(m_insert, "&Equation...", self.show_equation), "equation")
         self._reg_icon(self._act(m_insert, "C&hart / graph...", self.show_graph), "graph")
-        self._act(m_insert, "&Business chart (waterfall / treemap / ...)...", self.show_business_chart)
+        self._act(m_insert, "&Business chart (waterfall, treemap)...", self.show_business_chart)
         self._act(m_insert, "E&mbedded chart (on sheet)...", self.show_insert_chart)
         self._act(m_insert, "&Next chart", self.focus_next_chart)
         self._act(m_insert, "Export chart as &SVG...", self.export_chart_svg)
@@ -501,8 +501,8 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._reg_icon(self._act(m_align, "&Left", lambda: self.set_alignment("left")), "align_left")
         self._reg_icon(self._act(m_align, "&Center", lambda: self.set_alignment("center")), "align_center")
         self._reg_icon(self._act(m_align, "&Right", lambda: self.set_alignment("right")), "align_right")
-        self._reg_icon(self._act(m_format, "&Text colour...", self.pick_text_color), "text_color")
-        self._reg_icon(self._act(m_format, "&Fill colour...", self.pick_fill_color), "fill_color")
+        self._reg_icon(self._act(m_format, "&Text color...", self.pick_text_color), "text_color")
+        self._reg_icon(self._act(m_format, "&Fill color...", self.pick_fill_color), "fill_color")
         self._act(m_format, "Clear cell st&yles", self.clear_styles)
         self._act(m_format, "Cop&y format", self.copy_format)
         self._act(m_format, "Paste for&mat", self.paste_format)
@@ -587,8 +587,8 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._act(m_radio, "&Satellite passes (SGP4)...", self.show_satellite)
         m_radio.addSeparator()
         self._act(m_radio, "RF re&ference (bands / CTCSS)...", self.show_rf_reference)
-        self._act(m_radio, "&I/Q constellation -> SVG", self.export_iq_svg)
-        self._act(m_radio, "Smith chart -> S&VG...", self.export_smith_svg)
+        self._act(m_radio, "&I/Q constellation as SVG", self.export_iq_svg)
+        self._act(m_radio, "Smith chart as S&VG...", self.export_smith_svg)
         self._act(m_radio, "Solve &NEC deck (PyNEC)...", self.solve_nec_pynec)
         m_tools.addSeparator()
 
@@ -643,7 +643,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         # --- Help ---------------------------------------------------------
         m_help = mb.addMenu("&Help")
         self._act(m_help, "&Keyboard shortcuts", self.show_shortcuts, "F1")
-        self._reg_icon(self._act(m_help, "&Command palette — all commands...",
+        self._reg_icon(self._act(m_help, "&Command palette, all commands...",
                                  self.show_command_palette), "palette")
         self._act(m_help, "&Read status", self.read_status, READ_STATUS_KEY)
         m_help.addSeparator()
@@ -694,8 +694,8 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         add("Align left", lambda: self.set_alignment("left"), "align_left")
         add("Align center", lambda: self.set_alignment("center"), "align_center")
         add("Align right", lambda: self.set_alignment("right"), "align_right")
-        add("Text colour", self.pick_text_color, "text_color")
-        add("Fill colour", self.pick_fill_color, "fill_color")
+        add("Text color", self.pick_text_color, "text_color")
+        add("Fill color", self.pick_fill_color, "fill_color")
         tb.addSeparator()
         add("Sort", self.show_sort_dialog, "sort")
         add("Filter", self.show_filter_dialog, "filter")
@@ -803,7 +803,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
             ok = QMessageBox.question(
                 self, "Enable live data",
                 "Allow REST/WEBSOCKET formulas to open network connections?\n\n"
-                "Only enable this for workbooks you trust — a formula can reach "
+                "Only enable this for workbooks you trust: a formula can reach "
                 "any http/https/ws/wss URL.",
             )
             if ok != QMessageBox.StandardButton.Yes:
@@ -977,7 +977,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
             self._set_status(to_a1(row, col), ECHO)
             return
         if total > 200_000:  # avoid scanning a full-column/select-all on every change
-            self._set_status(f"{to_a1(row, col)}  ({total:,} cells selected)", ECHO)
+            self._set_status(f"{to_a1(row, col)}, {total:,} cells selected", ECHO)
             return
         sheet = self._doc.workbook.sheet
         seen: set[tuple[int, int]] = set()
@@ -1072,8 +1072,8 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         ins.addAction(make_icon("insert_col_left"), "Column left", lambda: self.insert_column(left=True))
         ins.addAction(make_icon("insert_col_right"), "Column right", lambda: self.insert_column(left=False))
         dele = m.addMenu("Delete")
-        dele.addAction(make_icon("delete_row"), "Row(s)", self.delete_row)
-        dele.addAction(make_icon("delete_col"), "Column(s)", self.delete_column)
+        dele.addAction(make_icon("delete_row"), "Rows", self.delete_row)
+        dele.addAction(make_icon("delete_col"), "Columns", self.delete_column)
         m.addAction("Clear contents", self._clear_selection)
         m.addSeparator()
 
@@ -1082,8 +1082,8 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         fmt.addAction(make_icon("italic"), "Italic", lambda: self.toggle_style("italic"))
         fmt.addAction(make_icon("underline"), "Underline", lambda: self.toggle_style("underline"))
         fmt.addSeparator()
-        fmt.addAction(make_icon("text_color"), "Text colour...", self.pick_text_color)
-        fmt.addAction(make_icon("fill_color"), "Fill colour...", self.pick_fill_color)
+        fmt.addAction(make_icon("text_color"), "Text color...", self.pick_text_color)
+        fmt.addAction(make_icon("fill_color"), "Fill color...", self.pick_fill_color)
         fmt.addAction("Clear cell styles", self.clear_styles)
         num = m.addMenu("Number format")
         for spec, label in FORMATS:
@@ -1154,7 +1154,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         menu = QMenu(self)
         menu.addAction(make_icon("sort_asc"), f"Sort asc by column {name}",
                        lambda: self._sort_region_by(idx, False))
-        menu.addAction(make_icon("sort_desc"), f"Sort desc by column {name}",
+        menu.addAction(make_icon("sort_desc"), f"Sort descending by column {name}",
                        lambda: self._sort_region_by(idx, True))
         menu.addAction(make_icon("filter"), "Filter...", self.show_filter_dialog)
         menu.addSeparator()

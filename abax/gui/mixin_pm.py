@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
+
 from .announce import ERROR, RESULT
+from .mixin_document import counted
 
 
 class PMMixin:
@@ -74,7 +77,7 @@ class PMMixin:
             proj = dlg.result_project()
             if proj is not None:
                 self._doc.mark_dirty()
-                self._set_status(f"project '{proj.name}' created", RESULT)
+                self._set_status(f"project {proj.name} created", RESULT)
                 self._pm_ensure_host()
                 self._pm_host.reload_projects()
                 self._pm_host.select_project(proj.name)
@@ -94,7 +97,7 @@ class PMMixin:
         dlg = ProjectSetupDialog(self, self._doc.workbook, project=proj)
         if dlg.exec():
             self._doc.mark_dirty()
-            self._set_status(f"project '{proj.name}' updated", RESULT)
+            self._set_status(f"project {proj.name} updated", RESULT)
             if hasattr(self, "_pm_host") and self._pm_host is not None:
                 self._pm_host.reload_projects()
 
@@ -113,7 +116,7 @@ class PMMixin:
         if reply == QMessageBox.StandardButton.Yes:
             self._doc.workbook.projects.remove(proj.name)
             self._doc.mark_dirty()
-            self._set_status(f"project '{proj.name}' removed", RESULT)
+            self._set_status(f"project {proj.name} removed", RESULT)
             if hasattr(self, "_pm_host") and self._pm_host is not None:
                 self._pm_host.reload_projects()
 
@@ -149,7 +152,7 @@ class PMMixin:
         proj.milestones = milestones
         self._doc.workbook.projects.touch()
         self._doc.mark_dirty()
-        self._set_status(f"{len(milestones)} milestone(s) saved for '{proj.name}'", RESULT)
+        self._set_status(f"{counted(len(milestones), 'milestone')} saved for {proj.name}", RESULT)
 
     def pm_okrs(self) -> None:
         proj = self._pm_pick_project("OKRs")
@@ -203,7 +206,7 @@ class PMMixin:
         proj.objectives = objectives
         self._doc.workbook.projects.touch()
         self._doc.mark_dirty()
-        self._set_status(f"{len(objectives)} objective(s) saved for '{proj.name}'", RESULT)
+        self._set_status(f"{counted(len(objectives), 'objective')} saved for {proj.name}", RESULT)
 
     def pm_export_report(self) -> None:
         from ._qtcompat import QFileDialog
@@ -248,7 +251,7 @@ class PMMixin:
             content = report_html(projects, date.today())
         with open(path, "w", encoding="utf-8") as f:
             f.write(content)
-        self._set_status(f"PM report exported to {path}", RESULT)
+        self._set_status(f"saved project report: {os.path.basename(path)}", RESULT)
 
     def pm_import_tasks(self) -> None:
         from ._qtcompat import QFileDialog
@@ -273,7 +276,7 @@ class PMMixin:
             self._set_status(f"Error: import failed: {exc}", ERROR)
             return
         if not tasks:
-            self._set_status("No tasks found in file", RESULT)
+            self._set_status("no tasks found in the file", RESULT)
             return
 
         # Append the parsed tasks to the active project's sheet as one undo step.
@@ -288,8 +291,7 @@ class PMMixin:
             return
         col_map, existing = self._pm_host._parse_project_tasks(sheet)
         if not col_map:
-            self._set_status(
-                "Error: no task columns detected in the project sheet", ERROR)
+            self._set_status("Error: no task columns on project sheet", ERROR)
             return
 
         # First free row below the existing task rows.
@@ -329,7 +331,7 @@ class PMMixin:
         if hasattr(self._pm_host, "_refresh_views"):
             self._pm_host._refresh_views()
         self._set_status(
-            f"Imported {len(tasks)} task(s) from {Path(path).name}", RESULT
+            f"imported {counted(len(tasks), 'task')} from {Path(path).name}", RESULT
         )
 
     def pm_export_gantt_svg(self) -> None:
@@ -353,7 +355,7 @@ class PMMixin:
         from abax.core.pm.exporter import export_gantt_svg
 
         export_gantt_svg(tasks, path, today=date.today(), title=proj.name)
-        self._set_status(f"Gantt SVG exported to {path}", RESULT)
+        self._set_status(f"saved Gantt chart: {os.path.basename(path)}", RESULT)
 
     def pm_schedule(self) -> None:
         proj = self._pm_pick_project("Schedule (CPM)")
@@ -380,8 +382,8 @@ class PMMixin:
         self._pm_host.set_critical(crit)
         self._pm_show_view("gantt")
         self._set_status(
-            f"CPM scheduled '{proj.name}': "
-            f"{len(crit)} critical task(s) of {len(tasks)}",
+            f"{len(crit)} critical of {counted(len(tasks), 'task')}, "
+            f"{proj.name} scheduled",
             RESULT,
         )
 
@@ -428,7 +430,7 @@ class PMMixin:
         scenario = dlg.result_scenario()
         if scenario is None or not dlg.result_apply():
             self._set_status(
-                f"{len(proj.scenarios)} scenario(s) saved for '{proj.name}'", RESULT
+                f"{counted(len(proj.scenarios), 'scenario')} saved for {proj.name}", RESULT
             )
             return
         from abax.core.pm.finance import apply_scenario_to_sheet
@@ -443,7 +445,7 @@ class PMMixin:
         self._doc.mark_dirty()
         self.refresh_table()
         self._set_status(
-            f"Scenario '{scenario.name}' applied ({len(changes)} change(s))", RESULT
+            f"scenario {scenario.name} applied, {counted(len(changes), 'change')}", RESULT
         )
 
     # -- helpers ------------------------------------------------------------
@@ -452,7 +454,7 @@ class PMMixin:
         wb = self._doc.workbook
         projects = list(wb.projects)
         if not projects:
-            self._set_status("Error: no projects defined — create one first", ERROR)
+            self._set_status("Error: no projects, create one first", ERROR)
             return None
         if len(projects) == 1:
             return projects[0]
