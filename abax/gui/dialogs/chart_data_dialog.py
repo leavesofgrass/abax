@@ -29,6 +29,7 @@ from .._qtcompat import (
     QVBoxLayout,
 )
 from ..announce import ERROR, RESULT, Kind, announcer_for
+from ...core.cells import Cell
 from ...core.science.chartdesc import Description, Table
 
 __all__ = ["ChartDataDialog", "open_chart_data"]
@@ -62,7 +63,11 @@ def exact(v) -> str:
 def _cell_input(v) -> str:
     """What to type in a cell to get ``v``. Text never turns into a formula."""
     text = exact(v)
-    if text.startswith("="):
+    # A label such as 007, TRUE or 1e5 is text in the chart; typed bare it would
+    # become a number or true/false on the sheet.
+    reads_as_other = isinstance(v, str) and text and not isinstance(
+        Cell(text).literal(), str)
+    if text.startswith("=") or reads_as_other:
         quoted = text.replace('"', '""')
         return f'="{quoted}"'
     return text

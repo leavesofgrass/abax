@@ -232,6 +232,16 @@ class ChartOverlay(QWidget):
         elif key == Qt.Key.Key_Escape:
             self._manager.focus_grid()
 
+    def focusNextPrevChild(self, _next: bool) -> bool:  # noqa: N802 (Qt override)
+        """Tab and Shift+Tab leave the chart for the grid, like Escape.
+
+        Qt hands Tab to the parent before keyPressEvent sees it, and the grid
+        under the chart would move its current cell while the chart kept the
+        focus.
+        """
+        self._manager.focus_grid()
+        return True
+
     def _say_place(self) -> None:
         self._manager.say_place(self, self._moved)
 
