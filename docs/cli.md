@@ -16,13 +16,23 @@ With **no command**, abax opens the GUI when a Qt binding is installed; if Qt is
 
 ## Global flags
 
-These are parsed before any command and the first two are *fast paths* — they answer instantly and never import the GUI/TUI stacks or create an environment.
+These are parsed before any command. `--version` and `--deps` are *fast paths*: they answer instantly and never import the GUI/TUI stacks or create an environment.
 
 | Flag | Effect |
 |------|--------|
 | `--version` | Print `abax <version>` and exit. |
 | `--deps` | Print the optional-dependency status report (with the **auto-install** state and how many optional packages are present) and the config/data/cache/log directories, then exit. |
 | `--macros PATH` | Load a macro file or directory. Repeatable. Adds its `@macro` commands and `@register_function` UDFs to every command (`view`, `get`, `gui`, `tui`, `macro`). |
+| `--json` | Print JSON instead of text, for `view`, `doctor`, `diff` and `chart`. It can also go after the command name. |
+
+## Output and errors
+
+- An error is one line on standard error that starts with `Error:`.
+- A warning is one line on standard error that starts with `Warning:`.
+- Color is used when standard output is a terminal. A non-empty `NO_COLOR` turns
+  it off. Otherwise, a non-empty `FORCE_COLOR` turns it on.
+- On Windows, output sent to a file or a pipe is UTF-8, so any character can be
+  written.
 
 ### `--version`
 
@@ -37,12 +47,14 @@ Reports each optional package as available or missing (with the fallback that ki
 
 ```bash
 $ abax --deps
-optional dependencies:
-  [OK ] msgspec       available
-  [-- ] openpyxl      missing  (fallback: ...)
-  [OK ] PySide6       available
+abax optional dependencies: 20 ok, 4 missing (Python 3.13)
+
+  ok: msgspec
+  missing: openpyxl, fallback: ...
   ...
-  [-- ] pandoc        missing  (fallback: built-in subset MathML)
+  missing: pandoc, fallback: built-in subset MathML
+
+  auto-install: on  (25/29 optional packages present; run 'abax deps' to fetch the rest)
 
   config: C:\Users\you\AppData\Roaming\abax
   data:   C:\Users\you\AppData\Local\abax
@@ -140,16 +152,15 @@ keys**. Key features:
 
 ### `view file [--sheet NAME]` — print a sheet
 
-Render a spreadsheet as a plain-text table on standard output. Computed values are shown (formulas are evaluated), and columns are aligned with `A, B, C …` headers and `1, 2, 3 …` row labels.
+Render a spreadsheet as a plain-text table on standard output. Computed values are shown (formulas are evaluated), and columns are aligned with `A, B, C …` headers and `1, 2, 3 …` row labels. With `--json`, it prints the sheet name, the column letters and the rows of displayed text.
 
 ```bash
 $ abax view data.csv
-  | A        | B
---------------------
+  | A        | B    
 1 | Item     | Price
-2 | Apples   | 3
-3 | Pears    | 4
-4 | Cherries | 5
+2 | Apples   | 3    
+3 | Pears    | 4    
+4 | Cherries | 5    
 ```
 
 | Argument / flag | Description |
@@ -157,7 +168,7 @@ $ abax view data.csv
 | `file` | Spreadsheet to open (`.csv`/`.xlsx`/`.json`/`.abax`/…). |
 | `--sheet NAME` | Which sheet to print. Defaults to the workbook's active sheet. |
 
-If the named sheet does not exist, abax prints `no such sheet: NAME` to standard error and exits with status `2`. An empty sheet prints `(empty)`.
+If the named sheet does not exist, abax prints `Error: no such sheet: NAME` to standard error and exits with status `2`. A file that cannot be opened also exits with status `2`. An empty sheet prints `(empty)`.
 
 ```bash
 abax view book.xlsx --sheet Summary
@@ -169,11 +180,15 @@ Open `src` and save it to `dst`. The format is chosen entirely by the **destinat
 
 ```bash
 $ abax convert data.csv data.xlsx
-converted data.csv -> data.xlsx
+converted data.csv to data.xlsx
 
 $ abax convert book.xlsx out.csv
-converted book.xlsx -> out.csv
+converted book.xlsx to out.csv
 ```
+
+When reading or writing an `.xlsx` file loses or changes something, each note is
+printed to standard error as a `Warning:` line. See
+[file formats](file-formats.md).
 
 | Argument / flag | Description |
 |-----------------|-------------|
@@ -181,7 +196,29 @@ converted book.xlsx -> out.csv
 | `dst` | Destination file to write; its extension picks the output format. |
 | `--values` | Write computed values instead of formulas. |
 
-If the conversion cannot be performed — for example saving to `.xlsx` without the `excel` extra installed — abax prints the error to standard error and exits with status `3`.
+If the result cannot be saved, for example saving to `.xlsx` without the `excel` extra installed, abax prints `Error: cannot save DST: reason` and exits with status `3`. A source that cannot be opened exits with status `2`.
+
+### `chart file` — charts in words
+
+Print the charts in a workbook as text.
+
+```bash
+abax chart book.abax                      # one chart, or a list when there are several
+abax chart book.abax --chart 2            # by number, id or title
+abax chart book.abax --chart 2 --table    # the values as a table
+abax chart book.abax --chart 2 --csv      # the values as CSV
+abax chart book.abax --json               # every chart as JSON
+```
+
+With one chart, it prints a one-line summary and then a longer description. With
+several charts and no `--chart`, it prints how many there are, then a number,
+name, sheet and summary for each. `--table` and `--csv` need one chart, so with
+several you also give `--chart`. An empty cell reads `blank` in the table.
+`--json` cannot be used with `--table` or `--csv`.
+
+Exit codes: **0** = done, **1** = the file has no charts, **2** = an error.
+
+See [charts](charts.md).
 
 ### `get file ref` — one cell's value
 
@@ -217,9 +254,8 @@ a filename.
 
 ```bash
 $ abax fetch https://example.org/sunspots.csv
-  | A    | B
-----------------
-1 | Year | Mean
+  | A    | B    
+1 | Year | Mean 
 2 | 2023 | 123.3
 3 | 2024 | 154.8
 4 | 2025 | 138.1
@@ -253,7 +289,6 @@ is closed without a commit.
 ```bash
 $ abax sql inventory.db "SELECT name, qty FROM stock ORDER BY qty DESC"
 name    qty
-------  ---
 pears   8
 apples  5
 ```
@@ -264,29 +299,31 @@ apples  5
 | `query` | The SQL `SELECT` to run — quote it as a single shell argument. |
 
 The query text is handed to SQLite verbatim, with no parameter binding on this
-path, so build it only from values you trust. Note that `sqlite3` *creates* a
-missing database file rather than refusing it, so a typo in `db` normally surfaces
-as a query error (`no such table: …`) rather than as a failure to open. PostgreSQL
-and MySQL are not reachable from this subcommand — use *File → Import from
-database…* in the GUI, which needs the optional `database` feature.
+path, so build it only from values you trust. A database file that does not
+exist is refused, and no empty file is created. PostgreSQL and MySQL are not
+reachable from this subcommand. Use *File → Import from database…* in the GUI,
+which needs the optional `database` feature.
 
 Exit codes: **0** = the result set was printed (a query matching no rows prints
-just the header line and its rule), **4** = the database could not be opened or
-the query failed; the message goes to standard error.
+just the header line), **4** = the database could not be opened or the query
+failed; the message goes to standard error.
 
 ### `diff old new` — cell-level workbook diff
 
-Compare two `.abax`/JSON workbooks and print the per-sheet cell differences —
-added (`+`), removed (`-`), and changed (`~ old -> new`). Output is coloured when
-stdout is a terminal. Exit codes follow `diff(1)`: **0** = identical, **1** =
-differences found, **2** = error.
+Compare two `.abax`/JSON workbooks and print the cell differences in words: the
+counts first, then each sheet with its `added`, `removed` and `changed` cells.
+An identical pair prints `no differences`. `--json` prints the same as JSON.
+Exit codes follow `diff(1)`: **0** = identical, **1** = differences found,
+**2** = error.
 
 ```bash
 $ abax diff before.abax after.abax
-Sheet1
-  ~B2: 100 -> 125
-  +D2: =B2*C2
-  -E9: draft
+Cells: 1 added, 1 removed, 1 changed
+
+Sheet: Sheet1
+added D2: =B2*C2
+removed E9: draft
+changed B2: 100 to 125
 ```
 
 ### `pipe target file` — stream stdin into cells
@@ -313,11 +350,10 @@ unknown.
 
 ```bash
 $ abax profile model.abax --limit 3
-  #  Cell         Time (ms)  Formula
-------------------------------------
-  1  Sheet1!D200     1.9420  =SUMPRODUCT(A2:A200,B2:B200)
-  2  Sheet1!C2       0.4110  =VLOOKUP(A2,Rates!A:B,2,0)
-  3  Sheet1!E2       0.0900  =C2*(1+tax)
+Rank  Cell          Time (ms)  Formula
+   1  Sheet1!D200      1.9420  =SUMPRODUCT(A2:A200,B2:B200)
+   2  Sheet1!C2        0.4110  =VLOOKUP(A2,Rates!A:B,2,0)
+   3  Sheet1!E2        0.0900  =C2*(1+tax)
 ```
 
 ### `deps` — install optional dependencies
@@ -409,23 +445,33 @@ never crashes when a confinement or directory is unavailable — a quick first
 stop when a feature seems missing, and the most useful thing to attach to a bug
 report.
 
+The first line is the summary. It names what is a problem, or says there is
+none. The report also says whether every function pack loaded, and why one did
+not. `--json` prints the summary and every item as JSON. The exit code is `1`
+when there is any problem.
+
 ```console
 $ abax doctor
-abax doctor — environment health report
-=======================================
+Summary: ok. No problems found.
+abax doctor: environment health report
 
 abax
-----
-  version     : 0.1.20
-  build       : installed package
-  location    : /usr/lib/python3.13/site-packages/abax
+  version: 0.1.20
+  build: installed package
+  location: /usr/lib/python3.13/site-packages/abax
 
 Python & platform
-  python      : 3.13.0 (CPython)
+  python: 3.13.0 (CPython)
   ...
+
 Optional dependencies
-  [OK] openpyxl            available
-  [--] PyNEC               missing (fallback: built-in method-of-moments solver)
+  present: 23 of 25 (run 'abax deps' to fetch the rest)
+  ok: openpyxl
+  missing: PyNEC, fallback: built-in method-of-moments antenna solver
+  ...
+
+Function packs
+  ok: function packs, all N loaded
   ...
 ```
 
@@ -460,7 +506,7 @@ from the tasks' `Depends` column.
 ```console
 $ abax schedule portfolio.abax
 Alpha (4 task(s))
-  critical path: T1 (Design) -> T2 (Implement) -> T3 (Test)
+  critical path: T1 (Design), then T2 (Implement), then T3 (Test)
 ```
 
 With `--write`, dates proposed by the auto-scheduler are written into **empty**
@@ -470,7 +516,7 @@ in place:
 ```console
 $ abax schedule portfolio.abax --write
 Alpha (4 task(s))
-  critical path: T1 (Design) -> T2 (Implement) -> T3 (Test)
+  critical path: T1 (Design), then T2 (Implement), then T3 (Test)
   wrote 4 date cell(s)
 saved portfolio.abax
 ```
@@ -482,7 +528,7 @@ opened or the workbook defines no projects.
 
 ### `tasks file [--project NAME]` — list and validate project tasks
 
-Lists every project's tasks — id, title, status, start → due, assignee — then
+Lists every project's tasks (id, title, status, start to due, assignee), then
 runs a validation pass per project and reports what it finds. The exit code is
 the scriptable part: it is non-zero exactly when validation flags something, so
 the command drops straight into CI pipelines and pre-commit hooks as a project
@@ -498,15 +544,17 @@ hygiene gate. Three checks are performed:
 ```console
 $ abax tasks portfolio.abax
 Alpha (3 task(s))
-  T1  Design     Done         2026-06-01 -> 2026-06-05  alice
-  T2  Implement  In progress  2026-06-08 -> 2026-06-19  bob
-  T3  Test       Todo                  - -> -           carol
+  T1  Design     Done         2026-06-01 to 2026-06-05  alice
+  T2  Implement  In progress  2026-06-08 to 2026-06-19  bob
+  T3  Test       Todo                  - to -           carol
   2 problem(s):
     overdue: T2 (Implement) was due 2026-06-19
     missing start and due: T3 (Test)
 $ echo $?
 1
 ```
+
+A project with no findings ends with `validation: ok`.
 
 `--project NAME` restricts the listing (and the gate) to one project:
 
@@ -546,12 +594,16 @@ outputs and the summary line notes how many cells raised. See
 
 ## Exit codes
 
-| Code | Meaning |
-|------|---------|
-| `0` | Success. |
-| `2` | `view` / `fetch`: the requested `--sheet` does not exist. |
-| `3` | `convert`: the conversion failed (e.g. a missing optional dependency). |
-| `4` | `macro run` / `notebook run`: the macro/notebook was not found or failed. `fetch`: the download failed or the file type is not one abax can open. `sql`: the database could not be opened or the query failed. |
+- `0`: success.
+- `1`: `diff` found differences, `doctor` found a problem, `tasks` found a
+  validation problem, `schedule` found a dependency cycle, or `chart` found no
+  charts.
+- `2`: a file could not be opened, a named sheet or project does not exist, a
+  target is bad, `pipe` could not save, or `diff` or `chart` failed.
+- `3`: `convert` could not save the result.
+- `4`: `macro run` or `notebook run` failed, the `fetch` download failed or the
+  file type is not one abax can open, or `sql` could not open the database or
+  run the query.
 
 ## See also
 

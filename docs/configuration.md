@@ -13,7 +13,9 @@ JSON encoding uses `msgspec` when the `fast-io` extra is installed and falls bac
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
 | `theme` | string | `"galaxy"` | GUI theme preset (see [Themes](#themes)). |
-| `vim_mode` | bool | `true` | Vim-style key bindings, on by default. |
+| `vim_mode` | bool | `true` | Vim-style keys. In the window this adds Normal and Visual modes to the ordinary Insert mode. `Esc` goes to Normal and `i` returns to Insert. |
+| `vim_start_mode` | string | `"insert"` | The mode the window starts in when `vim_mode` is on: `insert` (typing edits the cell) or `normal` (letters are commands). Read at launch. |
+| `announce_level` | string | `"all"` | How much the window announces to a screen reader: `all`, `errors` (errors and mode changes only) or `none`. *Read status* works at every level. |
 | `tui_theme` | string | `"galaxy"` | TUI color theme. |
 | `zoom` | float | `1.0` | GUI zoom factor. |
 | `dyslexic_font` | bool | `false` | Use the OpenDyslexic font across the GUI (see [OpenDyslexic font](#opendyslexic-font)). |
@@ -36,7 +38,7 @@ JSON encoding uses `msgspec` when the `fast-io` extra is installed and falls bac
 | `calc_iterative` | bool | `false` | Resolve circular references by capped fixed-point iteration instead of surfacing `#CIRC!` (off by default, like Excel). |
 | `calc_max_iterations` | int | `100` | Maximum iterations for iterative calculation (when `calc_iterative` is on). |
 | `calc_max_change` | float | `0.001` | Convergence tolerance for iterative calculation — iteration stops once the largest cell change falls below this. |
-| `high_contrast` | bool | `false` | High-contrast accessibility mode. |
+| `high_contrast` | bool | `false` | High-contrast mode. The window uses the `high_contrast` theme, and your saved `theme` is kept for when you turn this off. |
 | `speak_on_move` | bool | `false` | Speak the active cell aloud on cursor move (GUI + TUI); needs the `tts` extra. |
 | `tui_screen_reader` | bool | `false` | Single-line, reader-friendly TUI rendering for screen readers. |
 | `plugins_enabled` | bool | `false` | Whether third-party UDF/format plugins (entry points) may load. Off by default — loading runs third-party code with full privileges. |
@@ -44,9 +46,9 @@ JSON encoding uses `msgspec` when the `fast-io` extra is installed and falls bac
 | `external_refs_enabled` | bool | `false` | Whether closed-workbook external references (`=[Book.abax]Sheet1!A1`) may read other workbook files. Off by default so an opened file never pulls in others on its own; enable via **Tools → Enable external references** or TUI `:extern on`. Paths resolve relative to the open workbook's folder; only `.abax`/`.json` load. |
 | `windowed_store_capacity` | int | `0` | Bounds resident cells **per sheet**, spilling the rest to a private temp file. Three-way: **`0` (default) = Auto** — when a file is opened, only sheets with **≥ 100,000 populated cells** are windowed (at 50,000 resident cells), so small workbooks are untouched; **a positive value** windows *every* sheet at that capacity; **`-1` = never**. A **memory ↔ latency trade-off** that matters for very large data imports (lots of literal cells — ~48% steady-state saving measured on a 125k-cell sheet); formula-heavy sheets see little benefit (the value cache and key index stay resident). Dependency chains evaluate correctly at **any** capacity (up to ~10,000 cells deep — the engine's recursion headroom, independent of this setting). Opening a native `.abax`/`.json` file applies the policy **during the load**: cells stream straight into the windowed store (spilling past-capacity cells as they arrive), so a huge file never materializes fully in memory first — peak usage tracks the parsed file plus the resident window instead of the whole workbook (measured on a 150k-cell file: below even a plain un-windowed load, where the old load-then-migrate path briefly exceeded it). Other formats (CSV, Excel, …) still load into the plain store and then migrate, and changing the capacity on an already-open workbook re-homes its cells likewise — those paths briefly cost extra memory (~1.5× while cells move); the savings are the steady state after it. Undo/redo restore snapshots under the same policy, so a windowed workbook stays on the bounded store across a Ctrl+Z instead of rehydrating into RAM. Set it from **Preferences → System → Performance** (or by hand in `settings.json`). |
 | `chart_backend` | string | `"auto"` | How embedded charts (**Insert → Embedded chart (on sheet)…**) render in the GUI: `auto` = matplotlib when it is installed, else the built-in pure-stdlib SVG renderer; `svg` = always the built-in renderer; `matplotlib` = matplotlib, falling back to SVG (with a status-bar hint) when it isn't installed. Both backends draw the same data. Set it from **Preferences → Appearance → Embedded charts**. |
-| `schema_version` | int | `7` | Settings schema version (managed by abax). |
+| `schema_version` | int | `11` | Settings schema version (managed by abax). |
 
-You can edit `settings.json` by hand while abax is closed, but you rarely need to: the **Preferences** dialog (Edit → Preferences…, `Ctrl+,`) is the central place to manage every field, grouped into **Appearance** (GUI + TUI theme, font, zoom, toolbar, vim keys), **Calculator** (default model, faceplate style, angle mode, faceplate folder), and **System** (autosave, code-execution consent + isolation, optional-dependency install). Changing settings from the app is the recommended way — it persists and applies without a manual edit.
+You can edit `settings.json` by hand while abax is closed, but you rarely need to: the **Preferences** dialog (Edit → Preferences…, `Ctrl+,`) is the central place to manage every field, grouped into **Appearance** (GUI + TUI theme, font, zoom, toolbar, vim keys), **Accessibility** (high contrast, speaking the active cell, announcements, the screen-reader TUI), **Calculator** (default model, faceplate style, angle mode, faceplate folder), and **System** (autosave, code-execution consent + isolation, optional-dependency install). Changing settings from the app is the recommended way — it persists and applies without a manual edit.
 
 ## Startup script (`init.py`)
 

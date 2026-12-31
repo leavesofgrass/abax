@@ -31,12 +31,15 @@ Every chart is a `ChartObject` with a handful of plain fields:
 | `anchor` | `(row, col)` the top-left corner floats over (0-based) | `(0, 0)` |
 | `width`, `height` | pixel size | `480 × 320` |
 | `options` | kind-specific extras (below) | `{}` |
+| `x_label`, `x_unit`, `y_label`, `y_unit` | what each axis measures, and in what unit | `""` |
 
 The objects live in the `sheet.charts` list. On save they become a per-sheet
 `charts` key in the envelope — omitted when the list is empty, so a plain
 grid's file is unchanged, and older v1/v2 files simply load with no charts.
-Only the native format carries chart objects: exporting to `.xlsx`, CSV, or
-any other format writes the *data*, not the charts. In the GUI, `anchor` and
+The native format carries every chart object. Excel `.xlsx` carries line, bar
+and scatter charts as Excel charts, without axis names (see
+[file formats](file-formats.md)). Other formats write the *data*, not the
+charts. In the GUI, `anchor` and
 `width`/`height` are also set directly with the mouse — drag a chart to move
 it, drag its corner handle to resize (see
 [the GUI guide](gui-guide.md#embedded-charts)).
@@ -56,30 +59,67 @@ by a newer abax never breaks an older one):
 `qq`, `ecdf`, `heatmap`, `waterfall`. All of them read their source range
 through the same shaping pass (`chart_data`), with three shared rules:
 
-- **Headers are detected, not declared.** When the range has at least two
-  rows and its first row contains text but no numbers, that row names the
-  columns — series pick up the header names in the legend. Columns without a
-  header fall back to their column letter.
-- **Non-numeric cells are skipped, not errors.** Text, blanks, and booleans
-  drop out of numeric series; numeric-looking text (including `"1,234"`)
-  counts as a number.
+- **Headers are detected, not declared.** The first row names the columns when
+  the range has at least two rows, the first row contains text but no numbers,
+  and no column of numbers has a blank in the first row. Series pick up the
+  header names in the legend. Columns without a header fall back to their
+  column letter.
+- **Non-numeric cells are left out, not errors.** Text, blanks, and booleans
+  draw nothing, and the values after them keep their own labels and places.
+  Numeric-looking text (including `"1,234"`) counts as a number. The chart's
+  description says how many values are missing.
+- **A first column of text names the rows** when there are more columns. It is
+  never a series.
 - **Formulas feed charts their computed values**, through the normal
   evaluation path — a chart over `=AVERAGE(...)` cells plots the averages.
 
 | Kind | Feed it | Shaping rules |
 | --- | --- | --- |
-| `line` | columns of numbers | one series per column, points at x = 1…n; with `first_col_x`, the first column becomes the shared x axis |
+| `line` | columns of numbers | one series per column, points at x = 1…n; with `first_col_x`, the first column of numbers becomes the shared x axis |
 | `bar` | a text column + a value column, or bare numbers | when every data row starts with text, the first column is the categories and the **second** column the values; otherwise every numeric cell is a value, with categories from the `labels` range (else 1…n) |
-| `scatter` | two columns | first column x, second y; a row missing either number is skipped |
+| `scatter` | two columns | first column x, second y; a row missing either number is skipped, and with no numbers in the first column nothing is drawn |
 | `histogram` | any numeric block | every numeric cell pooled into one sample; `bins` controls the bin count |
 | `box` / `violin` / `ecdf` | columns of numbers | one named series per column — side-by-side boxes, violins, or ECDF step curves |
 | `qq` | any numeric block | pooled values against theoretical normal quantiles (a straight line ⇒ plausibly normal) |
-| `heatmap` | a numeric matrix | text cells inside the matrix count as 0, rows with no numbers are dropped, ragged rows are padded; a `labels` range supplies one label per row — ideal for a correlation matrix |
+| `heatmap` | a numeric matrix | blank and text cells are missing values, not 0; blank rows with no name are dropped at the top and bottom; a `labels` range supplies one label per row, which suits a correlation matrix |
 | `waterfall` | categories + signed deltas | category rules as for `bar`; the values are increments, and a running-total bar is appended unless `total` is false |
 
 (Sunburst, treemap, and sparkline charts exist in the
 [SVG chart engine](data-analysis.md#graph--chart) but need hierarchical input
 or live in a cell formula, so they are not embeddable kinds.)
+
+## Charts in words
+
+Every chart can be read without seeing it.
+
+- A **summary**: one short line with the main fact first.
+- A **description**: the trend, unusual values, and how many values are
+  missing.
+- A **table** of the values it draws.
+
+From the command line, [`abax chart`](cli.md) prints them:
+
+```bash
+abax chart book.abax
+abax chart book.abax --table
+```
+
+A `bar` chart draws one column of values. If there are more, the description
+says they are left out.
+
+An SVG chart carries the summary as its title and the description as its
+description, so a screen reader can read the exported file.
+
+## Colors and patterns
+
+SVG charts use blue, orange and grays, and no red or green. Each series also has
+its own dash pattern, and past six series they get markers too. A waterfall
+draws increases in blue, decreases in orange and the total in dark gray, and
+its bars are labeled "up", "down" or "no change" where there is room.
+
+The optional matplotlib backend still colors a waterfall green for increases
+and red for decreases. Use the built-in SVG renderer if you need to avoid
+those colors.
 
 ## Two rendering backends
 

@@ -197,6 +197,11 @@ Click cell **A1** (or move to it with the arrow keys) and type a label, then pre
 
 Type the text and numbers cell by cell. Numbers are stored as numbers; everything else is text.
 
+abax starts in **Insert** mode, where typing edits the cell. With vim keys on,
+`Esc` changes to **Normal** mode, where letters are commands, and `i` goes back.
+The mode is shown in the status bar and announced to a screen reader. `F6`
+moves between the grid, the formula bar, the name box and open panels.
+
 ### 3. Add a formula
 
 Move to cell **B5** and type a formula. Formulas start with `=`:

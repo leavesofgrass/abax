@@ -114,6 +114,35 @@ All notable changes to abax are documented here. The format follows
 - **A Linux check in a container** (`Dockerfile.dev`,
   `scripts/linux-check.sh`, `docs/linux-check.md`): lint, tests, the strict
   docs build and the zipapp build, run on a copy of the project.
+- **Modal keys in the window.** With vim keys on there are three modes:
+  Insert (typing edits the cell), Normal (letters are commands) and Visual
+  (selecting). The mode is spoken when it changes.
+  - *Preferences → Accessibility* chooses what is announced: all messages,
+    errors and mode changes only, or none. A new setting chooses the mode
+    abax starts in.
+- **Spoken messages in the window.** Results, errors and progress are spoken.
+  The command palette says which command is chosen, and function suggestions
+  and argument hints are spoken.
+- **Read status** (`Ctrl+Shift+R`, *Help* menu and command palette) says the
+  last error or result again.
+- **`F6` and `Shift+F6`** move between the grid, the formula bar, the name box
+  and the open panels, and say which one has the focus.
+- **Charts in words.** Each chart has a one-line summary, a longer description
+  and a table of its values. Exported SVG charts carry the summary and the
+  description.
+  - `abax chart FILE` prints them, with `--table`, `--csv` and `--json`.
+- **Readouts for pictures.** The antenna pattern plots have a cursor moved by
+  the arrow keys that says the level at each bearing. The Smith chart steps
+  along the matching path the same way.
+- **The calculators speak** results, errors and mode changes. *Read display*,
+  or `Space` on the faceplate, reads the display.
+- **Conditional formats in words.** A screen reader hears which rules match the
+  cell, such as "greater than 100".
+- **Notes about a file.** When an `.xlsx` file is opened or saved, abax lists
+  what is lost or changed. `abax convert` prints each note as a `Warning:`
+  line.
+- **`--json`** on `abax view`, `abax doctor`, `abax diff` and `abax chart`.
+- **`abax doctor` reports function packs** that did not load, and why.
 
 ### Changed
 
@@ -130,6 +159,25 @@ All notable changes to abax are documented here. The format follows
 - **`just clean` only lists** the build output; `just clean --apply` removes
   it.
 - **`just lint` checks the whole repository**, not only the package.
+- **Typing always edits in Insert mode**, and vim keys no longer take letters
+  there. Press `Esc` for Normal mode.
+- **Chart colors avoid red and green.** SVG charts use blue, orange and grays,
+  with different dash patterns for each series. New color scales run from blue
+  to orange. Charts drawn with matplotlib still color a waterfall green and
+  red.
+- **The high-contrast setting picks the high-contrast theme** at startup. The
+  saved theme is kept.
+- **Command-line output is in words.** `doctor` puts its summary first, `diff`
+  says "added", "removed" and "changed", errors are one `Error:` line, and
+  tables have no rows of dashes.
+- **Output to a file or a pipe is UTF-8** on Windows.
+- **A blank cell no longer shifts chart values.** Later values keep their own
+  labels and places.
+- **A first row with a blank above numbers is read as data**, not as headings.
+- **Graph, solver and ODE expressions accept arithmetic only.** Anything else is
+  refused before it runs, with the reason in words.
+- **Some Excel conditional formats are left out, with a note.** This includes
+  rules that compare with another cell.
 
 ### Fixed
 
@@ -145,6 +193,8 @@ All notable changes to abax are documented here. The format follows
 - **The Linux sandbox refused to run code in strict mode** wherever `bwrap`
   worked. Its private `/tmp` was writable, which the self-test counts as an
   escape. It is now read-only, and the scratch folder stays writable.
+- **A workbook opened from `.xlsx` could not be saved from the window** or
+  undone.
 
 ## [0.1.20] — 2026-08-10
 

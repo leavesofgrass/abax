@@ -246,8 +246,9 @@ imports styled):
   / ends with), blank/not-blank, above/below average, top/bottom N and %,
   duplicate/unique — including a rule's fill colour or CSS styling (mapped to
   an Excel differential style). abax's `regex` kind has no Excel counterpart
-  and is skipped on export; Excel rule types abax has no model for (data bars,
-  icon sets, formula rules) are skipped on import.
+  and is left out on export. On import, Excel rules abax has no model for (data
+  bars, icon sets, formula rules) and comparisons against another cell are left
+  out. Each of these is listed in a note.
 - **Embedded charts** — `line`, `bar`, and `scatter` charts become native
   Excel charts anchored at the same cell, carrying kind, source range, title,
   and size (pixels convert to Excel's centimetres and land back within a
@@ -258,7 +259,43 @@ imports styled):
   `heatmap`, `waterfall` — have no Excel counterpart through openpyxl, so they
   are skipped cleanly on export: the cell data still lands, and those charts
   survive only in the native `.abax` envelope, not in the `.xlsx`. Foreign
-  chart types abax has no model for (pie, area, 3-D, …) are ignored on import.
+  chart types abax has no model for (pie, area, 3-D, …) are not loaded. Axis
+  names and titles are not carried in either direction.
+
+### Notes about what is lost
+
+When a load or a save loses or changes something, abax says so. The window
+lists the notes, and `abax convert` prints each as a `Warning:` line. A note
+says what happened and where, for example:
+
+```
+1 comment was not loaded, at Sheet1!B2
+3 comments were not loaded, first at Sheet1!B2
+```
+
+On load, the notes cover:
+
+- comments and data validation rules;
+- links (their text is kept), data table formulas and number formats;
+- dates and times, which load as text;
+- array formulas, which load as plain formulas;
+- text cells that load as a formula, a number or true/false;
+- hidden sheets, rows and columns (shown) and grouped ones (ungrouped);
+- Excel tables and pivot tables (plain cells);
+- filters, sheet locks, print settings and defined names;
+- links to other workbooks, chart sheets, unsupported charts, pictures, drawn
+  shapes, sparklines and macro projects.
+
+On save, the notes cover:
+
+- sheet names longer than 31 characters, which are cut (formulas still use the
+  old name);
+- text cut to 32767 characters;
+- number formats, conditional formats and charts that cannot be written, and
+  axis names on the charts that are;
+- comments, validation rules, defined names, tables, projects and data
+  connections, which are not saved;
+- a `.xlsm` name: abax writes no macros, so use `.xlsx`.
 
 The fidelity pass is strictly additive: an unstyled workbook writes a plain
 `.xlsx` exactly as before, and unmappable foreign styling is dropped rather
