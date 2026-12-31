@@ -18,7 +18,23 @@ from .._qtcompat import (
     QTimer,
     QVBoxLayout,
 )
+from ..announce import ERROR, RESULT, announcer_for
 from ...core.shell import ShellSession
+
+_SPOKEN_MAX = 200
+
+
+def output_words(text: str) -> str:
+    """What to speak for a command's output: all of it when it is one line.
+
+    Longer output is counted and its last line read, since that is where an
+    answer or an error usually is; the rest is in the output box to read.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    said = lines[0] if len(lines) == 1 else f"{len(lines)} lines, last: {lines[-1]}"
+    return said[:_SPOKEN_MAX]
 
 
 class Terminal(QDialog):
@@ -41,12 +57,14 @@ class Terminal(QDialog):
         mono = QFont("monospace")
         mono.setStyleHint(QFont.StyleHint.TypeWriter)
         self._out = QPlainTextEdit(self)
+        self._out.setAccessibleName("Terminal output")
         self._out.setReadOnly(True)
         self._out.setFont(mono)
         self._out.setStyleSheet("background:#0c1014; color:#c8e0c8;")
-        self._out.setPlainText(f"abax terminal — system shell passthrough\n{self._session.prompt()}")
+        self._out.setPlainText(f"abax terminal, runs system shell commands\n{self._session.prompt()}")
         layout.addWidget(self._out)
         self._in = QLineEdit(self)
+        self._in.setAccessibleName("Shell command")
         self._in.setFont(mono)
         self._in.returnPressed.connect(self._run)
         layout.addWidget(self._in)
@@ -84,3 +102,11 @@ class Terminal(QDialog):
         self._append(self._session.prompt())
         self._in.setEnabled(True)
         self._in.setFocus()
+        if res.returncode:
+            text = (f"Exit {res.returncode}, "
+                    f"{output_words(res.stderr or res.stdout) or 'no output'}")
+        else:
+            text = output_words(res.stdout + res.stderr) or "Done, no output"
+        # Spoken only: the output box already shows it.
+        announcer_for(self._win).say(text, ERROR if res.returncode else RESULT,
+                                     source=self, show=lambda _text: None)

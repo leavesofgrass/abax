@@ -28,6 +28,7 @@ from .._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
+from ..announce import RESULT, announcer_for
 from ...core.format.ansipalette import resolve
 from ...core.ptyterm import PtyTerminal, pty_available
 
@@ -62,10 +63,19 @@ def _seq_for(key, text, ctrl) -> "str | None":
 
 
 class PtyView(QWidget):
-    """A QWidget that paints a PTY screen with colour + attributes."""
+    """A QWidget that paints a PTY screen with colour + attributes.
 
-    def __init__(self, parent=None) -> None:
+    ``host`` is the main window, whose announcer speaks; it defaults to
+    ``parent``, which is the main window when the view sits in a dock.
+    """
+
+    def __init__(self, parent=None, host=None) -> None:
         super().__init__(parent)
+        self._host = host if host is not None else parent
+        self.setAccessibleName("Terminal screen")
+        self.setAccessibleDescription(
+            "Not read aloud: this screen is painted. Keys go to the shell, "
+            "Tab included.")
         font = QFont("Consolas")
         font.setStyleHint(QFont.StyleHint.Monospace)
         font.setPointSize(11)
@@ -78,6 +88,7 @@ class PtyView(QWidget):
         self._window = parent
         self._term = PtyTerminal(cols=_COLS, rows=_ROWS)
         self._started = False
+        self._ended = False
         self._cells: list = []
         self._cur = (0, 0)
 
@@ -113,6 +124,10 @@ class PtyView(QWidget):
             self.update()
         if not self._term.alive:
             self._timer.stop()
+            if not self._ended:
+                self._ended = True
+                announcer_for(self._host).say("Terminal closed, the shell ended",
+                                              RESULT, source=self)
 
     # -- painting -----------------------------------------------------------
     def paintEvent(self, _event) -> None:  # noqa: N802
@@ -182,7 +197,7 @@ class PtyTerminalDialog(QDialog):
         self.setModal(False)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
-        self.view = PtyView(self)
+        self.view = PtyView(self, host=window)
         layout.addWidget(self.view)
         self.view.start()
         self.view.setFocus()

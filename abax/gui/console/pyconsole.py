@@ -15,6 +15,7 @@ when installed.
 
 from __future__ import annotations
 
+from .terminal import output_words
 from .._qtcompat import (
     QCompleter,
     QDialog,
@@ -28,6 +29,7 @@ from .._qtcompat import (
     Qt,
     QVBoxLayout,
 )
+from ..announce import ERROR, PROGRESS, RESULT, Kind, announcer_for
 
 # Identifiers bound in the console namespace (see abax.core.console_ns); offered
 # for Tab-completion alongside Python keywords and builtins.
@@ -60,12 +62,15 @@ class _ConsoleInput(QLineEdit):
     Tab completes the identifier under the cursor against the namespace names,
     Python keywords, and builtins: a unique match is inserted, multiple matches
     extend to the common prefix and drop down a popup. (No pop-as-you-type — that
-    is noisy while entering code.)
+    is noisy while entering code.) ``say(text)`` speaks what Tab did.
     """
 
-    def __init__(self, parent, words: list[str]) -> None:
+    def __init__(self, parent, words: list[str], say=lambda _text: None) -> None:
         super().__init__(parent)
         self._words = words
+        self._say = say
+        self.setAccessibleName("Python command")
+        self.setAccessibleDescription("Tab completes a name, Shift+Tab leaves")
         self._comp = QCompleter([], self)
         self._comp.setCaseSensitivity(Qt.CaseSensitivity.CaseSensitive)
         self._comp.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
@@ -92,11 +97,14 @@ class _ConsoleInput(QLineEdit):
             return
         cands = [w for w in self._words if w.startswith(token)]
         if not cands:
+            self._say("No completion")
             return
         if len(cands) == 1:
             self._insert(cands[0])
+            self._say(cands[0])
             return
         pre = common_prefix(cands)
+        self._say(f"{pre}, {len(cands)} matches")
         if len(pre) > len(token):
             self.setText(self.text()[:start] + pre + self.text()[cur:])
             self.setCursorPosition(start + len(pre))
@@ -112,12 +120,12 @@ class _ConsoleInput(QLineEdit):
 
 # Per-isolation-level first line of the banner (and the window-title suffix).
 _MODE_LINES = {
-    "off": ("in-process", "abax Python console (in-process — no isolation; a "
-            "crash here can take down abax)."),
-    "isolated": ("isolated", "abax Python console (isolated — runs in a separate, "
-                 "resource-limited process, off the UI thread)."),
-    "strict": ("strict sandbox", "abax Python console (strict sandbox — a separate "
-               "process, OS-confined: no network, writes to a scratch dir only)."),
+    "off": ("in-process", "abax Python console, in-process: no isolation, a "
+            "crash here can take down abax."),
+    "isolated": ("isolated", "abax Python console, isolated: runs in a separate, "
+                 "resource-limited process, off the UI thread."),
+    "strict": ("strict sandbox", "abax Python console, strict sandbox: a separate "
+               "process, OS-confined, no network, writes to a scratch dir only."),
 }
 
 _BANNER_BODY = (
@@ -153,13 +161,15 @@ class PyConsole(QDialog):
         mono = QFont("monospace")
         mono.setStyleHint(QFont.StyleHint.TypeWriter)
         self._out = QPlainTextEdit(self)
+        self._out.setAccessibleName("Python output")
         self._out.setReadOnly(True)
         self._out.setFont(mono)
         _title, banner_head = _MODE_LINES.get(self._isolation, _MODE_LINES["isolated"])
         self._out.setPlainText(banner_head + _BANNER_BODY)
         layout.addWidget(self._out)
         row = QHBoxLayout()
-        self._in = _ConsoleInput(self, _console_words())
+        self._in = _ConsoleInput(self, _console_words(),
+                                 lambda text: self._say(text, remember=False))
         self._in.setFont(mono)
         self._in.returnPressed.connect(self._run)
         row.addWidget(self._in, 1)
@@ -168,6 +178,11 @@ class PyConsole(QDialog):
         self._interrupt_btn.clicked.connect(self._interrupt)
         row.addWidget(self._interrupt_btn)
         layout.addLayout(row)
+
+    def _say(self, text: str, kind: Kind = RESULT, *, remember: bool = True) -> None:
+        """Speak ``text``; what it is about is already in the output box."""
+        announcer_for(self._win).say(text, kind, source=self, remember=remember,
+                                     show=lambda _text: None)
 
     # --- async run -------------------------------------------------------
 
@@ -204,19 +219,29 @@ class PyConsole(QDialog):
         if resp.get("crashed"):
             reason = resp.get("stderr") or ""
             self._out.appendPlainText(
-                "[console process exited — it will restart on the next command]"
+                "[console process exited, it will restart on the next command]"
                 + (f"\n{reason}" if reason else ""))
+            self._say("Console stopped, next command restarts", ERROR)
         else:
+            error = (resp.get("error") or "").strip()
+            if error and error not in out:
+                self._out.appendPlainText(f"[{error}]")
+            if error or "Traceback (most recent call last)" in out:
+                self._say((error or out.strip()).splitlines()[-1], ERROR)
+            else:
+                self._say(output_words(out) or "Done, no output")
             try:
                 self._win._doc.workbook.load_envelope(resp["envelope"])
                 self._win._doc.mark_dirty()
                 self._win.refresh_table()
             except Exception as exc:  # pragma: no cover - defensive
                 self._out.appendPlainText(f"[could not apply workbook changes: {exc}]")
+                self._say(f"Workbook not changed: {exc}", ERROR)
 
     def _on_error(self, msg) -> None:
         if not self._closing:
             self._out.appendPlainText(f"[console error: {msg}]")
+            self._say(f"Console error: {msg}", ERROR)
 
     def _teardown_thread(self) -> None:
         if self._worker is not None:
@@ -237,6 +262,7 @@ class PyConsole(QDialog):
 
     def _interrupt(self) -> None:
         self._out.appendPlainText("[interrupting...]")
+        self._say("Interrupting", PROGRESS)
         self._bridge.interrupt()              # kills the worker -> execute returns crashed
 
     # --- teardown --------------------------------------------------------
