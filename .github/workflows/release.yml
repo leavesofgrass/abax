@@ -14,6 +14,14 @@ permissions:
 
 env:
   PYTHONUTF8: "1"
+  # cyclonedx-bom lists the Python packages behind each bundle (its SBOM). It is
+  # installed in a virtual environment of its own, after the bundle is built, so
+  # it is in no bundle and in no SBOM. Each SBOM is an artifact of its own,
+  # `sbom-<bundle>`: inside the `wheel` artifact it would be sent to PyPI.
+  # Where a bundle is frozen from the job's own environment (Windows, macOS), the
+  # SBOM lists that whole environment, the build tools included. System
+  # libraries, such as those copied into the AppImage, are not listed.
+  SBOM_TOOL_VERSION: "7.6.0"
 
 jobs:
   # ── Wait for CI on this commit ──────────────────────────────────────────────
@@ -65,18 +73,35 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.13"
           cache: pip
       - run: python -m pip install build twine
       - run: python -m build
       - run: python -m twine check dist/*
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheel
           path: dist/*
+      # Lists the wheel alone: abax has no required dependencies.
+      - name: List the contents (SBOM)
+        run: |
+          python -m venv --without-pip "$RUNNER_TEMP/bundle"
+          python -m pip --python "$RUNNER_TEMP/bundle/bin/python" install --no-deps dist/*.whl
+          python -m venv "$RUNNER_TEMP/sbom-tool"
+          "$RUNNER_TEMP/sbom-tool/bin/python" -m pip install "cyclonedx-bom==$SBOM_TOOL_VERSION"
+          mkdir -p sbom
+          "$RUNNER_TEMP/sbom-tool/bin/cyclonedx-py" environment \
+            --output-format JSON \
+            --output-file "sbom/$(basename dist/*.whl .whl).cdx.json" \
+            "$RUNNER_TEMP/bundle/bin/python"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-wheel
+          path: sbom/*.cdx.json
+          if-no-files-found: error
 
   # ── abax.pyz (single-file zipapp) ──────────────────────────────────────────
   # make_pyz.py ships only optimize=2 .pyc (no source), so the archive is tied to
@@ -87,18 +112,35 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.13"
       - name: Build abax.pyz
         run: python make_pyz.py
       - name: Smoke-test the archive
         run: python abax.pyz --version
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pyz
           path: abax.pyz
+      # Lists abax alone: the archive holds no other package.
+      - name: List the contents (SBOM)
+        run: |
+          python -m venv --without-pip "$RUNNER_TEMP/bundle"
+          python -m pip --python "$RUNNER_TEMP/bundle/bin/python" install --no-deps .
+          python -m venv "$RUNNER_TEMP/sbom-tool"
+          "$RUNNER_TEMP/sbom-tool/bin/python" -m pip install "cyclonedx-bom==$SBOM_TOOL_VERSION"
+          mkdir -p sbom
+          "$RUNNER_TEMP/sbom-tool/bin/cyclonedx-py" environment \
+            --output-format JSON \
+            --output-file sbom/abax.pyz.cdx.json \
+            "$RUNNER_TEMP/bundle/bin/python"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-pyz
+          path: sbom/*.cdx.json
+          if-no-files-found: error
 
   # ── AppImage (Linux, portable, abax[all]) ──────────────────────────────────
   # Builds a single-file Linux binary of abax[all] via the Docker recipe under
@@ -112,9 +154,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Fetch the built abax wheel (installed into the AppImage)
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: wheel
           path: packaging/appimage/wheelhouse
@@ -140,10 +182,32 @@ jobs:
           docker rm "$cid"
           cp ./appimage-out/*.AppImage dist/
           ls -lh dist
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: appimage
           path: dist/*.AppImage
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+      # Unpacks the finished AppImage and lists the packages of its own Python.
+      - name: List the contents (SBOM)
+        run: |
+          appimage=$(realpath dist/*.AppImage)
+          chmod +x "$appimage"
+          (cd "$RUNNER_TEMP" && "$appimage" --appimage-extract > /dev/null)
+          bundled=$(ls "$RUNNER_TEMP"/squashfs-root/opt/python*/bin/python3.[0-9][0-9])
+          python -m venv "$RUNNER_TEMP/sbom-tool"
+          "$RUNNER_TEMP/sbom-tool/bin/python" -m pip install "cyclonedx-bom==$SBOM_TOOL_VERSION"
+          mkdir -p sbom
+          "$RUNNER_TEMP/sbom-tool/bin/cyclonedx-py" environment \
+            --output-format JSON \
+            --output-file "sbom/$(basename "$appimage" .AppImage).cdx.json" \
+            "$bundled"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-appimage
+          path: sbom/*.cdx.json
+          if-no-files-found: error
 
   # ── Windows binary (self-contained, PyInstaller) ───────────────────────────
   # Builds the three-exe bundle (abax.exe / abaxw.exe / abax-worker.exe sharing
@@ -158,8 +222,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.13"
           cache: pip
@@ -192,10 +256,26 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path dist/windows/abax/* -DestinationPath "dist/abax-${{ steps.ver.outputs.version }}-windows-x64.zip"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-binary
           path: dist/*.zip
+      - name: List the contents (SBOM)
+        shell: bash
+        run: |
+          built_with=$(python -c 'import sys; sys.stdout.write(sys.executable)')
+          python -m venv "$RUNNER_TEMP/sbom-tool"
+          "$RUNNER_TEMP/sbom-tool/Scripts/python.exe" -m pip install "cyclonedx-bom==$SBOM_TOOL_VERSION"
+          mkdir -p sbom
+          "$RUNNER_TEMP/sbom-tool/Scripts/cyclonedx-py.exe" environment \
+            --output-format JSON \
+            --output-file "sbom/abax-${{ steps.ver.outputs.version }}-windows-x64.cdx.json" \
+            "$built_with"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-windows-binary
+          path: sbom/*.cdx.json
+          if-no-files-found: error
 
   # ── macOS app bundle — arm64 (Apple Silicon), PyInstaller → .app → .dmg ─────
   # Built natively on macos-15 (PyInstaller can't cross-compile). The FULL `[all]`
@@ -220,8 +300,8 @@ jobs:
       MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
       MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.13"
           cache: pip
@@ -258,10 +338,25 @@ jobs:
             || hdiutil create -volname "abax" -srcfolder "dist/macos/Abax.app" -ov -format UDZO "$DMG"
       - name: Notarize + staple the .dmg (no-op without notary secrets)
         run: bash packaging/macos/sign_and_notarize.sh notarize "$(ls dist/*.dmg)"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-binary-arm64
           path: dist/*.dmg
+      - name: List the contents (SBOM)
+        run: |
+          built_with=$(python -c 'import sys; sys.stdout.write(sys.executable)')
+          python -m venv "$RUNNER_TEMP/sbom-tool"
+          "$RUNNER_TEMP/sbom-tool/bin/python" -m pip install "cyclonedx-bom==$SBOM_TOOL_VERSION"
+          mkdir -p sbom
+          "$RUNNER_TEMP/sbom-tool/bin/cyclonedx-py" environment \
+            --output-format JSON \
+            --output-file "sbom/abax-${{ steps.ver.outputs.version }}-macos-arm64.cdx.json" \
+            "$built_with"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-macos-binary-arm64
+          path: sbom/*.cdx.json
+          if-no-files-found: error
 
   # ── Publish the GitHub Release ──────────────────────────────────────────────
   # Tag pushes only. Collects every built artifact and attaches them to a release
@@ -284,15 +379,23 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write        # create the Release and upload its assets
+      id-token: write        # sign the provenance as this workflow
+      attestations: write    # store the provenance with the repository
     steps:
       - name: Download all build artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: artifacts
       - name: List collected artifacts
         run: ls -R artifacts
+      # Signed proof of which workflow and commit made each asset. Anyone can
+      # check a download: gh attestation verify FILE --repo leavesofgrass/abax
+      - name: Attest where the assets came from
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: artifacts/**/*
       - name: Create / update the release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: artifacts/**/*
           generate_release_notes: true
@@ -321,12 +424,12 @@ jobs:
       id-token: write        # required for OIDC / Trusted Publishing
     steps:
       - name: Download wheel + sdist
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: wheel
           path: dist
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           # Idempotent: don't fail if this version is already on PyPI (a re-cut
           # tag, or a workflow_dispatch test run against an already-published
