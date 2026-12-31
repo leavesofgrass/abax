@@ -26,6 +26,11 @@ chart object through the document checkpoint — a single undo step each, and
 the workbook is marked dirty so the change persists through save/load. Mouse
 presses on an overlay never reach the grid, so grabbing a chart cannot move
 the cell selection beneath it.
+
+By keyboard and by ear: each overlay takes the focus ("Next chart" goes there),
+is named after its title, or its kind and range, and has the chart's summary as
+its description. Enter or F2 opens the chart data, Ctrl with an arrow key moves
+the chart one cell, and Escape goes back to the grid.
 """
 
 from __future__ import annotations
@@ -43,8 +48,12 @@ from ._qtcompat import (
     Qt,
     QWidget,
 )
-from ..core.chartobj import ChartError, render_chart
+from .announce import ERROR, RESULT
+from .chart_access import make_described, set_description
+from .dialogs._held_key import say_after_key, settle_timer
+from ..core.chartobj import ChartError, describe_chart, render_chart
 from ..core.reference import to_a1
+from ..core.science.chartdesc import _kind as _kind_words
 
 # Placeholder palette (theme-neutral: readable on any grid).
 _PLACEHOLDER_BG = "#f4f4f5"
@@ -56,6 +65,25 @@ _FRAME_COLOR = "#7a8194"
 HANDLE_SIZE = 12      # hit zone of the bottom-right resize handle
 MIN_WIDTH = 80        # smallest committable chart size
 MIN_HEIGHT = 60
+
+_STEPS = {
+    Qt.Key.Key_Up: (-1, 0), Qt.Key.Key_Down: (1, 0),
+    Qt.Key.Key_Left: (0, -1), Qt.Key.Key_Right: (0, 1),
+}
+
+
+def chart_name(chart) -> str:
+    """What to call a chart: its title, or "Line chart of A1 to B5"."""
+    title = chart.title.strip()
+    if title:
+        return title
+    kind = _kind_words(chart.kind)[1]
+    kind = kind[:1].upper() + kind[1:]
+    sheet, _, cells = chart.source.strip().rpartition("!")
+    if not cells:
+        return f"{kind}, no data range"
+    where = f"{sheet.strip(chr(39))}, " if sheet else ""
+    return f"{kind} of {where}{cells.replace(':', ' to ')}"
 
 
 def resolve_backend(settings) -> str:
@@ -116,6 +144,10 @@ class ChartOverlay(QWidget):
         self.setMouseTracking(True)             # cursor feedback without a button
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._context_menu)
+        make_described(self, chart_name(chart))
+        self._moved_in_hold = False             # the held key has its undo step
+        self._moved = False                     # the last key press moved it
+        self._settled = settle_timer(self, self._say_place)
 
     def update_render(self, chart, pixmap, rendered, backend: str,
                       error: "str | None") -> None:
@@ -125,8 +157,11 @@ class ChartOverlay(QWidget):
         self.rendered = rendered
         self.backend_used = backend
         self.error = error
-        self.setToolTip(f"{chart.id}: {chart.kind} of {chart.source}"
-                        " — right-click to edit or delete")
+        self.setAccessibleName(chart_name(chart))
+        try:
+            set_description(self, self._manager.words(chart).summary)
+        except Exception as exc:  # noqa: BLE001 - words must not break the paint
+            set_description(self, f"Error: {exc}")
         self.resize(max(1, int(chart.width)), max(1, int(chart.height)))
         self.update()
 
@@ -146,21 +181,55 @@ class ChartOverlay(QWidget):
                 painter.setPen(QPen(QColor(_PLACEHOLDER_TEXT)))
                 flags = (int(Qt.AlignmentFlag.AlignLeft) | int(Qt.AlignmentFlag.AlignTop)
                          | int(Qt.TextFlag.TextWordWrap))
-                message = self.error or "chart unavailable"
+                message = self.error or "The chart is not available"
                 painter.drawText(rect.adjusted(6, 4, -6, -4), flags,
                                  f"[{self.chart.id}] {message}")
             if self._hover or self._drag_mode is not None:
                 # The resize affordance: a small filled square in the corner.
                 painter.fillRect(self.handle_rect().adjusted(3, 3, -1, -1),
                                  QColor(_FRAME_COLOR))
+            if self.hasFocus():
+                painter.setPen(QPen(self.palette().highlight().color(), 2.0))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(QRectF(rect).adjusted(1, 1, -1, -1))
         finally:
             painter.end()
 
     def _context_menu(self, pos) -> None:
         menu = QMenu(self)
+        menu.addAction("Chart data", lambda: self._manager.show_data(self))
         menu.addAction("Edit chart…", lambda: self._manager.edit(self.chart))
         menu.addAction("Delete chart", lambda: self._manager.delete(self.chart))
         menu.exec(self.mapToGlobal(pos))
+
+    # -- keyboard -----------------------------------------------------------
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        """The chart's own keys. Every other key stops here.
+
+        A key left alone would go on to the grid under the chart, and type in
+        a cell or move the cursor there. Menu shortcuts are not affected: Qt
+        tries those first.
+        """
+        event.accept()
+        key = event.key()
+        mods = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        if mods == Qt.KeyboardModifier.ControlModifier and key in _STEPS:
+            if not event.isAutoRepeat():
+                self._moved_in_hold = False
+            self._moved = self._manager.step(
+                self, *_STEPS[key], new_undo_step=not self._moved_in_hold)
+            self._moved_in_hold = self._moved_in_hold or self._moved
+            say_after_key(self._settled, event, self._say_place)
+        elif mods != Qt.KeyboardModifier.NoModifier or event.isAutoRepeat():
+            return
+        elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_F2):
+            self._manager.show_data(self)
+        elif key == Qt.Key.Key_Escape:
+            self._manager.focus_grid()
+
+    def _say_place(self) -> None:
+        self._manager.say_place(self, self._moved)
 
     # -- direct manipulation (drag-to-move / corner resize) -----------------
 
@@ -236,6 +305,7 @@ class ChartOverlayManager:
     def __init__(self, window) -> None:
         self._win = window
         self._overlays: dict[str, ChartOverlay] = {}
+        self._shown = None          # the document and sheet the overlays belong to
         self._hinted_fallback = False
         table = window._table
         # Overlays are viewport children, so following a scroll is a pure move;
@@ -259,6 +329,97 @@ class ChartOverlayManager:
     def delete(self, chart) -> None:
         self._win.delete_embedded_chart(chart)
 
+    # -- words --------------------------------------------------------------
+
+    def words(self, chart):
+        """The chart's :class:`Description`; raises :class:`ChartError`."""
+        workbook = self._win._doc.workbook
+        return describe_chart(workbook, workbook.sheet.name, chart)
+
+    def show_data(self, overlay: ChartOverlay) -> None:
+        """Open the chart data dialog, or say why there is no data."""
+        from .dialogs.chart_data_dialog import open_chart_data
+
+        try:
+            words = self.words(overlay.chart)
+        except Exception as exc:  # noqa: BLE001 - said, like the placeholder box
+            self._win._set_status(f"Error: {exc}", ERROR)
+            return
+        open_chart_data(self._win, chart_name(overlay.chart), words)
+
+    def say_place(self, overlay: ChartOverlay, moved: bool) -> None:
+        place = to_a1(*overlay.chart.anchor)
+        self._win._set_status(f"Moved to {place}" if moved
+                              else f"Edge of the sheet, at {place}", RESULT)
+
+    # -- focus --------------------------------------------------------------
+
+    def focus_grid(self) -> None:
+        self._win._table.setFocus()
+
+    def focus_next(self) -> bool:
+        """Focus the chart after the focused one, going round; False if none."""
+        overlays = self.widgets()
+        if not overlays:
+            return False
+        focused = self._win.focusWidget()
+        at = overlays.index(focused) + 1 if focused in overlays else 0
+        at %= len(overlays)
+        overlay = overlays[at]
+        self.reveal(overlay)
+        overlay.raise_()
+        overlay.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._win._set_status(f"{overlay.accessibleName()}, "
+                              f"chart {at + 1} of {len(overlays)}", RESULT)
+        return True
+
+    def reveal(self, overlay: ChartOverlay) -> None:
+        """Scroll until the chart is in view, or its top left if it is too big."""
+        table = self._win._table
+        row, col = overlay.chart.anchor
+        table.model().ensure_extent(row + 1, col + 1)
+        # This also brings the scroll bars up to date with a grown grid.
+        table.scrollTo(table.model().index(row, col))
+        self._reposition()
+        port, box = table.viewport().rect(), overlay.geometry()
+        top = sum(table.rowHeight(r) for r in range(self._frozen("rows")))
+        left = sum(table.columnWidth(c) for c in range(self._frozen("cols")))
+        for bar, low, high, start, end in (
+                (table.verticalScrollBar(), box.top(), box.bottom(), top, port.bottom()),
+                (table.horizontalScrollBar(), box.left(), box.right(), left, port.right())):
+            bar.setValue(bar.value() + min(max(0, high - end), low - start))
+        self._reposition()
+
+    def _frozen(self, side: str) -> int:
+        frozen = getattr(self._win, "_frozen", None)
+        return getattr(frozen, side) if frozen is not None and frozen.active else 0
+
+    # -- moving by keyboard -------------------------------------------------
+
+    def step(self, overlay: ChartOverlay, down: int, across: int,
+             new_undo_step: bool = True) -> bool:
+        """Move a chart one visible cell; False at the edge of the sheet.
+
+        Nothing is drawn again, since the picture is the same: a held key
+        would otherwise render every chart many times a second.
+        """
+        win, table = self._win, self._win._table
+        chart = overlay.chart
+        row, col = (max(0, int(v)) + d for v, d in zip(chart.anchor, (down, across)))
+        while row >= 0 and col >= 0 and (table.isRowHidden(row)
+                                         or table.isColumnHidden(col)):
+            row, col = row + down, col + across
+        if row < 0 or col < 0:
+            return False
+        if new_undo_step:
+            win._doc.checkpoint("move chart")
+        chart.anchor = (row, col)
+        win._doc.mark_dirty()
+        self.reveal(overlay)
+        win._update_title()
+        win._refresh_undo_history()
+        return True
+
     # -- geometry commits (mouse-up of a drag) -------------------------------
 
     def commit_move(self, overlay: ChartOverlay) -> None:
@@ -278,7 +439,7 @@ class ChartOverlayManager:
             return
         chart = overlay.chart
         self._commit("move chart", lambda: setattr(chart, "anchor", anchor),
-                     f"moved chart {chart.id} to {to_a1(*anchor)}")
+                     f"Moved to {to_a1(*anchor)}")
 
     def commit_resize(self, overlay: ChartOverlay) -> None:
         """Persist a finished handle-drag: the widget size becomes the model size."""
@@ -291,7 +452,7 @@ class ChartOverlayManager:
             chart.width, chart.height = width, height
 
         self._commit("resize chart", apply,
-                     f"resized chart {chart.id} to {width}×{height}")
+                     f"Resized to {width} by {height} pixels")
 
     def _commit(self, label: str, mutate, status: str) -> None:
         """Checkpoint → mutate → repaint: one undo step, same as insert/edit/delete."""
@@ -299,9 +460,10 @@ class ChartOverlayManager:
         win._doc.checkpoint(label)   # snapshot BEFORE the mutation
         mutate()
         win._doc.mark_dirty()
-        win.refresh_table()          # re-render + reposition (and title dirty mark)
+        win.refresh_table()          # re-render + reposition
+        win._update_title()
         win._refresh_undo_history()
-        win._set_status(status)
+        win._set_status(status, RESULT)
 
     # -- sync + render -------------------------------------------------------
 
@@ -311,13 +473,20 @@ class ChartOverlayManager:
         Called from ``refresh_table`` (the single repaint choke point), so cell
         edits, recalc, undo/redo, and sheet switches all land here. Undo may have
         rebuilt the chart objects from the envelope, hence overlays re-adopt the
-        current object for their id on every pass.
+        current object for their id on every pass. Ids are only unique within
+        a sheet, so another sheet's chart always gets an overlay of its own.
         """
         sheet = self._win._doc.workbook.sheet
         charts = {ch.id: ch for ch in getattr(sheet, "charts", [])}
+        shown = (self._win._doc, sheet.name)
         for chart_id in list(self._overlays):
-            if chart_id not in charts:
-                self._overlays.pop(chart_id).deleteLater()
+            if chart_id not in charts or shown != self._shown:
+                overlay = self._overlays.pop(chart_id)
+                if self._win.focusWidget() is overlay:
+                    self.focus_grid()
+                overlay.hide()
+                overlay.deleteLater()
+        self._shown = shown
         if not charts:
             return
         backend = resolve_backend(self._win._settings)
@@ -328,6 +497,7 @@ class ChartOverlayManager:
                 overlay = self._overlays[chart_id] = ChartOverlay(self, chart)
             overlay.update_render(chart, *self._render(chart, backend))
             overlay.show()
+        self._overlays = {chart_id: self._overlays[chart_id] for chart_id in charts}
         self._reposition()
 
     def _maybe_hint_fallback(self, backend: str) -> None:
@@ -345,8 +515,8 @@ class ChartOverlayManager:
                 from ._qtcompat import QTimer
 
                 QTimer.singleShot(0, lambda: set_status(
-                    "matplotlib is not installed — charts use the built-in "
-                    'SVG renderer (pip install "abax[charts]")'))
+                    "matplotlib is not installed. Charts use the built-in drawing. "
+                    'To add it, run pip install "abax[charts]"', RESULT))
 
     def _render(self, chart, backend: str):
         """``(pixmap, payload, backend_used, error)`` for one chart; never raises."""
@@ -368,12 +538,12 @@ class ChartOverlayManager:
             svg = render_chart(workbook, host, chart)
             pixmap = _svg_to_pixmap(svg, chart.width, chart.height)
             if pixmap is None:
-                return None, svg, "svg", "QtSvg is unavailable — cannot paint the chart"
+                return None, svg, "svg", "The chart cannot be drawn: Qt SVG is missing"
             return pixmap, svg, "svg", None
         except ChartError as exc:
             return None, None, backend, str(exc)
         except Exception as exc:  # a chart must never crash the grid paint
-            return None, None, backend, f"chart render failed: {exc}"
+            return None, None, backend, f"The chart cannot be drawn: {exc}"
 
     def _reposition(self, *_args) -> None:
         """Pin every overlay's top-left to its anchor cell (viewport coords)."""

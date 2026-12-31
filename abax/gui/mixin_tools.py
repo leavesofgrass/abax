@@ -696,6 +696,12 @@ class ToolsMixin:
         self._refresh_undo_history()
         self._set_status(f"deleted chart {chart.id}", RESULT)
 
+    def focus_next_chart(self) -> None:
+        """Go to the next embedded chart on this sheet, round and round."""
+        manager = getattr(self, "_chart_overlays", None)
+        if manager is None or not manager.focus_next():
+            self._set_status("No charts on this sheet", RESULT)
+
     def _refresh_chart_overlays(self) -> None:
         """(Re)build and re-render the floating chart overlays (refresh_table hook).
 
