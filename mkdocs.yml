@@ -76,6 +76,7 @@ nav:
   - Examples: examples/README.md
   - Guides:
       - GUI guide: gui-guide.md
+      - Accessibility: accessibility.md
       - CLI: cli.md
       - Configuration: configuration.md
       - Macros & scripting: macros-and-scripting.md

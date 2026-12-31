@@ -16,7 +16,8 @@ New to abax? Start with [Getting started](getting-started.md) or walk through
 the [sixty-second tour](examples/getting-started/sixty-second-tour/README.md).
 For the formula language, see the [Formula reference](formula-reference.md). For
 paths, themes, and persisted options, see [Configuration](configuration.md). For
-the built-in calculators, see [Calculators](calculators.md). For the analysis
+the built-in calculators, see [Calculators](calculators.md). For screen readers
+and known gaps, see [Accessibility](accessibility.md). For the analysis
 dialogs, see [Data analysis](data-analysis.md) and [Data
 science](data-science.md); for the RF suite, see the [RF
 toolkit](rf-toolkit.md). The [examples catalog](examples/README.md) has tested,
@@ -59,8 +60,8 @@ From top to bottom:
 - **Grid** — the virtualized cell grid.
 - **Sheet tabs** — one coloured tab per sheet, with a `+` button to add one.
 - **Status bar** — the active cell's address or selection aggregates, an I/O
-  progress bar, and a right-hand cluster showing vim/insert mode, the current
-  theme, and the saved/unsaved state.
+  progress bar, and a right-hand cluster showing the keyboard mode (for example
+  "Insert, vim on"), the current theme, and "Saved" or "Unsaved".
 
 Docks (calculator, Python console, terminal) attach around the grid on demand
 and can be floated or moved to any edge. Window geometry, the active sheet, and
@@ -107,7 +108,9 @@ Navigation lives in one place — `CellTableView` in
 | `Tab` | Commit and move **right** one column |
 | `Shift+Tab` | Commit and move **left** one column |
 | `F2` | Edit the active cell in place |
-| Any printable key | Start a **replace-mode** edit (overwrites the cell) |
+| Any printable key | In Insert mode, start an edit that overwrites the cell |
+| `F6` / `Shift+F6` | Next / previous area of the window |
+| `Ctrl+Shift+R` | Read status: the last error or result |
 | `Ctrl+Arrow` | Jump to the next data edge in that direction |
 | `Home` | Jump to column A in the current row |
 | `Ctrl+Home` | Jump to `A1` |
@@ -130,28 +133,42 @@ Copy/cut/paste (`Ctrl+C/X/V`) are also handled directly by the grid view, not
 just via the menu shortcut, so they work reliably even when a focused editor or
 an ambiguous window shortcut would otherwise swallow them.
 
-## Vim navigation (on by default)
+## Keyboard modes and vim keys
 
-Vim-style movement is enabled out of the box (`settings.vim_mode = True`;
-`abax/gui/mixin_navigation.py`). When you are **not** editing a cell:
+Vim keys are on by default, but the grid starts in **Insert** mode, where
+typing edits the cell as in any spreadsheet.
+
+- `Esc` in the grid enters **Normal** mode. Letters are now commands.
+- `i` returns to Insert.
+- `v` enters **Visual** mode, where movement extends the selection. `v` or
+  `Esc` returns to Normal.
+
+Each change of mode is announced, and the status bar shows it in words.
+
+Commands in Normal and Visual mode:
 
 | Key | Action |
 | --- | --- |
 | `j` / `k` | Move down / up |
 | `h` / `l` | Move left / right |
 | `g` / `G` | Jump to the top / bottom row |
-| `/` | Focus the formula bar (search/entry) |
-| `Esc` | Return focus to the grid |
+| `/` | Go to the formula bar |
+| `:` | Open the command palette (Normal mode only) |
 
-Vim keys work alongside the arrow keys and the mouse — they never replace them.
-Turn the mode off any time with *View → Toggle vim mode* (or the command
-palette). When vim mode is off, those letters type into the cell as usual. The
-status-bar cluster shows `VIM` or `INS` so you always know which mode you're in.
+Commands run only when the grid has focus. A letter with no command does
+nothing. `F2` and double-click still edit a cell, and `Enter` or `Esc` then
+returns you to the mode you were in. In Visual mode, the arrows, `Enter`,
+`Tab`, `Page Up` and `Page Down` also extend the selection.
+
+To start in Normal mode, set *Preferences → Appearance → Mode at start*. It
+takes effect at the next launch. Turn vim keys off with *View → Toggle vim
+mode* or the command palette. The grid then stays in Insert mode.
 
 ## The formula bar
 
-Click into the formula bar (or press `/` in vim mode) to edit the active cell's
-contents. Type a literal value or a formula beginning with `=`, then press
+Click into the formula bar (or press `F6`, or `/` in Normal mode) to edit the
+active cell's contents. `Esc` puts the cell's own text back and returns to the
+grid. Only `Enter` saves: leaving with `F6` or `Tab` does not. Type a literal value or a formula beginning with `=`, then press
 `Enter` to commit. As in Excel, **Enter in the formula bar commits and advances
 the selection one row down** — even if you didn't change the value — so you can
 key down a column quickly.
@@ -411,6 +428,9 @@ remembered in settings.
 | Zoom out | `Ctrl+-` |
 | Reset zoom | `Ctrl+0` |
 
+While *High-contrast mode* is on (see [Accessibility](#accessibility)), a theme
+you choose is saved but not shown.
+
 Zoom is clamped to 0.5×–3.0× and persisted; it's applied as a stylesheet layer
 over the theme so it survives theme changes.
 
@@ -426,9 +446,12 @@ the QPainter calculator faceplates, so the LCD/keypad keep their display fonts.
 manage every persistent setting, so you rarely need to hand-edit `settings.json`:
 
 - **Appearance** — the GUI theme, the TUI theme, the OpenDyslexic font toggle, the
-  default zoom, the interface toggles (show toolbar, vim-style modal keys), and
-  the embedded-chart render backend (auto / built-in SVG / matplotlib — see
-  [Embedded charts](#embedded-charts)).
+  default zoom, the interface toggles (show toolbar, vim-style modal keys, mode
+  at start), and the embedded-chart render backend (auto / built-in SVG /
+  matplotlib — see [Embedded charts](#embedded-charts)).
+- **Accessibility** — high contrast, speak the active cell, how much is
+  announced, and the terminal reader setting (see
+  [Accessibility](#accessibility)).
 - **Calculator** — the default calculator model, faceplate style, angle mode
   (degrees / radians), and the optional faceplate-art folder.
 - **System** — autosave (on/off + interval); **code execution** (an *allow code
@@ -508,11 +531,17 @@ covered by undo/redo.
 
 The grid is wired for screen readers — the active cell announces its A1 address
 and value (plus its formula, if any), and the row/column headers announce
-`row 1` / `column A`. Together with the OpenDyslexic font and zoom in
-[Preferences](#preferences), abax aims to stay usable for low-vision work.
+`row 1` / `column A`. Matched conditional formats are part of the cell's
+description, in words. abax also announces results, errors and mode changes.
+The [Accessibility](accessibility.md) page covers announcements, "Read status",
+testing, and the known gaps. No one has tested this release with NVDA, JAWS or
+a Braille display.
 
-The **Accessibility** tab of *Edit → Preferences…* gathers three optional
-toggles, all off by default and persisted to `settings.json`:
+The **Accessibility** tab of *Edit → Preferences…* has these settings, saved to
+`settings.json`:
+
+- **Announcements** (`announce_level`) — *All messages* (the default), *Errors
+  and mode changes only*, or *None*.
 
 - **Speak the active cell as I move** (`speak_on_move`) — announces the active
   cell aloud each time the cursor moves, in the GUI and the TUI. It routes
@@ -523,16 +552,12 @@ toggles, all off by default and persisted to `settings.json`:
   event loop, and it's a harmless no-op until the backend is installed and the
   toggle is on. The Accessibility tab tells you whether the backend is actually
   present.
-- **High-contrast mode** (`high_contrast`) — a persisted accessibility
-  preference for a bolder, higher-contrast presentation. Note this is a separate
-  knob from the **High contrast** *theme* under *View → Theme* (a
-  ready-to-apply black-on-white palette with a yellow accent): pick that theme
-  directly whenever you want the high-contrast look now.
-- **Screen-reader-friendly TUI** (`tui_screen_reader`) — when abax runs in the
-  curses TUI, this swaps the grid view for a single-line, reader-first rendering
-  of the active cell, so a screen reader gets a clean linear read-out instead of
-  a full grid. (GUI users don't need it — the Qt grid already exposes per-cell
-  accessibility.)
+- **High-contrast mode** (`high_contrast`) — uses the **High contrast** theme,
+  at once and at every launch, without replacing the theme you saved. Turn it
+  off to get your theme back.
+- **Screen-reader-friendly TUI** (`tui_screen_reader`) — in the terminal UI,
+  the top line becomes a one-line description of the active cell (address,
+  value, formula and edit state). The grid is still drawn below it.
 
 ## Copy / paste / fill / sort
 
@@ -644,7 +669,7 @@ installed.) The full list of what each format keeps is in
 
 ## Command palette
 
-Press `Ctrl+Shift+P` — or just type `:` on the grid (gnumeric/vim feel) — to
+Press `Ctrl+Shift+P` — or type `:` on the grid in Normal mode — to
 open the command palette: a floating, `rofi`/`dmenu`-style panel with a search
 box above a live-filtered list of **every** action — file operations,
 formatting, sheet management, the calculators, analysis tools, macros, and more.
@@ -656,6 +681,8 @@ Start typing to fuzzy-match (characters match in order, so `pgb` finds
 the search box, **Enter** runs the highlighted command, and **Esc** closes the
 palette. A double-click also runs a command. (The chosen command runs after the
 palette closes, so any dialog it opens doesn't fight the palette for focus.)
+The number of matches, or the chosen command and its place in the list, is
+announced when your typing or arrowing pauses.
 
 The **keyboard-shortcuts palette** (`F1`, *Help → Keyboard shortcuts*) reuses
 the same UI but lists only actions that have a shortcut, generated live from the
@@ -673,7 +700,7 @@ launch.
   active numeric cell, and *Send calculator value → cell* (`Ctrl+Shift+H`) writes
   the calculator's current value into every selected cell (undoable). Its
   faceplate art folder is set under *Tools → Calculator faceplates → Set image
-  folder…*. See [Calculators](calculators.md) for the key-by-key details.
+  folder…*. Results and errors are announced, and `Space` reads the display. See [Calculators](calculators.md) for the key-by-key details.
 - **Python console** (`Ctrl+Shift+Y`, *View → Python console*) — an embedded REPL.
   By default (the `isolated` level) its user code runs **out-of-process** (a
   subprocess on a background thread), so a crash, hang, or runaway there never
@@ -739,7 +766,8 @@ The full menu bar, organised the standard desktop way (labels are exactly as in
   Calculator (`Ctrl+K`), Get/Send calculator value (`Ctrl+Shift+G` /
   `Ctrl+Shift+H`), Terminal (`` Ctrl+` ``), Python console (`Ctrl+Shift+Y`),
   Clipboard history (`Ctrl+Shift+V`), Manage clipboard, Open default workspace,
-  Show toolbar, Show formula precedents (`Ctrl+[`), Formula dependency trace,
+  Show toolbar, Next area (`F6`), Previous area (`Shift+F6`), Show formula
+  precedents (`Ctrl+[`), Formula dependency trace,
   Toggle vim mode, Toggle OpenDyslexic font, Theme (submenu), Choose theme
   (`Ctrl+T`), Zoom in (`Ctrl+=`), Zoom out (`Ctrl+-`), Reset zoom (`Ctrl+0`).
 - **Insert** — Rows / columns (row above `Ctrl++`, row below, column left, column
@@ -778,7 +806,8 @@ The full menu bar, organised the standard desktop way (labels are exactly as in
   log (POTA/SOTA), Satellite passes (SGP4), RF reference (bands / CTCSS), I/Q
   constellation → SVG, Smith chart → SVG, Solve NEC deck (PyNEC)),
   Calculator faceplates, Copy selection as Markdown.
-- **Help** — Keyboard shortcuts (`F1`), About abax.
+- **Help** — Keyboard shortcuts (`F1`), Read status (`Ctrl+Shift+R`), About
+  abax.
 
 Press `F1` any time for the full, live shortcut list (it's generated from the
 menus, so it's always accurate to your build).
@@ -852,7 +881,8 @@ docs — this is the one-line "what it does" index.
   matching.
 - **Smith chart** — plot a load impedance with its constant-VSWR circle, list
   every L-network that matches the complex load, and draw the chosen
-  network's path to the centre. Keyboard-focusable, with a spoken description.
+  network's path to the centre. Keyboard-focusable, with a spoken description;
+  arrows step along the match, `Home` and `End` go to its ends.
 - **RF exposure estimate (MPE)** — FCC MPE limits for both tiers, compliance
   distances, percent of each limit at a chosen distance (in words), and the
   § 1.1307 exemption check, with an accessible log-log density-versus-distance
@@ -862,7 +892,9 @@ docs — this is the one-line "what it does" index.
   The time-constant and resonance graphs are keyboard-focusable, carry a
   screen-reader description that tracks the numbers, and sit beside the same
   data as a table (*Data → new sheet* copies it to the grid).
-- **Antenna pattern** — a QPainter polar plot of the analytic patterns.
+- **Antenna pattern** — a QPainter polar plot of the analytic patterns, with a
+  bearing cursor: `Left`/`Right` 5 degrees, `Up`/`Down` 1, `Home`, `End`, and
+  `P` for the peak.
 - **Antenna modeler** — define a wire dipole or Yagi and read modelled gain
   (dBi), front-to-back, feed-point impedance, and a polar pattern from the
   built-in method-of-moments solver.
