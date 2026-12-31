@@ -14,6 +14,7 @@ from .._qtcompat import (
     QLineEdit,
     QPushButton,
 )
+from ..announce import ERROR
 from ...core import validation as V
 from ...core.reference import to_a1
 
@@ -30,8 +31,8 @@ _OPS = [
     ("ne", "not equal to"),
     ("gt", "greater than"),
     ("lt", "less than"),
-    ("ge", "≥"),
-    ("le", "≤"),
+    ("ge", "at least"),
+    ("le", "at most"),
 ]
 
 
@@ -55,15 +56,15 @@ class ValidationDialog(QDialog):
             self._op.addItem(label, code)
         self._p1 = QLineEdit(self)
         self._p2 = QLineEdit(self)
-        self._p1.setPlaceholderText("list values (a, b, c) — or lower bound")
+        self._p1.setPlaceholderText("list values (a, b, c), or lower bound")
         self._p2.setPlaceholderText("upper bound (for between)")
         from .._qtcompat import QLabel
 
         form.addRow(QLabel(f"Range: {rng}", self))
         form.addRow("Allow:", self._kind)
         form.addRow("Condition:", self._op)
-        form.addRow("Value(s):", self._p1)
-        form.addRow("Upper:", self._p2)
+        form.addRow("Values:", self._p1)
+        form.addRow("Upper bound:", self._p2)
         apply_btn = QPushButton("Apply", self)
         apply_btn.clicked.connect(self._apply)
         clear_btn = QPushButton("Clear validation on selection", self)
@@ -80,7 +81,8 @@ class ValidationDialog(QDialog):
             else:
                 rule = V.number_rule(kind, self._op.currentData(),
                                      self._p1.text().strip(), self._p2.text().strip())
-        except ValueError:
+        except ValueError as exc:
+            self._win._set_status(f"Error: rule not applied, {exc}", ERROR)
             return
         self._win.apply_validation(self._bounds, rule)
         self.accept()

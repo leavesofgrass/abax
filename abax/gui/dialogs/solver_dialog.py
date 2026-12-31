@@ -16,15 +16,16 @@ from .._qtcompat import (
     QMessageBox,
     QPushButton,
 )
+from ..announce import ERROR, RESULT
 from ...core.graphing import compile_expr
 from ...core.reference import parse_a1
 from ...core.science import numeric as N
 
 _MODES = [
-    "Root — bisection [a, b]",
-    "Root — Newton (x₀)",
-    "Integral ∫ over [a, b]",
-    "Derivative f′(x₀)",
+    "Root, bisection between a and b",
+    "Root, Newton from x0",
+    "Integral from a to b",
+    "Derivative at x0",
 ]
 
 
@@ -49,7 +50,7 @@ class SolverDialog(QDialog):
         form.addRow("Method:", self._mode)
         form.addRow("a:", self._a)
         form.addRow("b:", self._b)
-        form.addRow("x₀:", self._x0)
+        form.addRow("x0:", self._x0)
         form.addRow("Output cell:", self._out)
         btn = QPushButton("Solve", self)
         btn.clicked.connect(self._apply)
@@ -75,6 +76,8 @@ class SolverDialog(QDialog):
         except (N.NumericError, ValueError) as exc:
             QMessageBox.warning(self, "Solver", str(exc))
             return
+        said = f"{_MODES[idx].split(',')[0]}: {result:.10g}"
+        kind = RESULT
         out = self._out.text().strip()
         if out:
             try:
@@ -82,7 +85,7 @@ class SolverDialog(QDialog):
                 self._win._doc.workbook.sheet.set_cell(r0, c0, f"{result:.12g}")
                 self._win._doc.mark_dirty()
                 self._win.refresh_table()
-            except Exception:  # noqa: BLE001
-                pass
-        self._win._set_status(f"{_MODES[idx].split('—')[0].strip()}: {result:.10g}")
+            except Exception:  # noqa: BLE001 - the result still stands; say it
+                said, kind = f"Error: not written to {out}. {said}", ERROR
+        self._win._set_status(said, kind)
         self.accept()

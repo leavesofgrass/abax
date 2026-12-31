@@ -21,6 +21,7 @@ from abax.gui._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
+from abax.gui.announce import ERROR, RESULT, announcer_for
 
 
 # ---- local copy of PmScenario (Agent J builds the canonical one) ---------
@@ -55,6 +56,8 @@ class PmScenarioDialog(QDialog):
         self.setWindowTitle("PM Scenario Editor")
         self.resize(800, 500)
 
+        self._win = parent
+        self._delta_failed = ""
         self._tasks = tasks
         self._scenarios: list[PmScenario] = list(scenarios or [])
         self._apply = False
@@ -71,6 +74,7 @@ class PmScenarioDialog(QDialog):
         left_lay = QVBoxLayout(left)
         left_lay.setContentsMargins(0, 0, 0, 0)
         self._scenario_list = QListWidget()
+        self._scenario_list.setAccessibleName("Scenarios")
         left_lay.addWidget(self._scenario_list)
         btn_row = QHBoxLayout()
         self._add_btn = QPushButton("Add")
@@ -89,18 +93,22 @@ class PmScenarioDialog(QDialog):
         self._override_table.setHorizontalHeaderLabels(
             ["Task ID", "Field", "Original", "New Value"],
         )
+        self._override_table.setAccessibleName("Overrides")
         right_lay.addWidget(self._override_table)
 
         # Add-override row
         add_row = QHBoxLayout()
         self._task_combo = QComboBox()
+        self._task_combo.setAccessibleName("Task")
         for t in self._tasks:
             tid = getattr(t, "id", "") or f"T{getattr(t, 'row', '?')}"
             label = getattr(t, "title", "") or tid
             self._task_combo.addItem(f"{tid}: {label}", tid)
         self._field_combo = QComboBox()
+        self._field_combo.setAccessibleName("Field")
         self._field_combo.addItems(_OVERRIDE_FIELDS)
         self._new_value_edit = QLineEdit()
+        self._new_value_edit.setAccessibleName("New value")
         self._new_value_edit.setPlaceholderText("New value")
         self._add_override_btn = QPushButton("Add Override")
         self._remove_override_btn = QPushButton("Remove Override")
@@ -113,9 +121,10 @@ class PmScenarioDialog(QDialog):
         splitter.addWidget(right)
 
         # ---- delta display ----
-        delta_label = QLabel("<b>Before / After Delta</b>")
+        delta_label = QLabel("<b>Before and after</b>")
         root.addWidget(delta_label)
         self._delta_display = QPlainTextEdit()
+        self._delta_display.setAccessibleName("Before and after")
         self._delta_display.setReadOnly(True)
         self._delta_display.setMaximumHeight(120)
         root.addWidget(self._delta_display)
@@ -189,18 +198,18 @@ class PmScenarioDialog(QDialog):
             of, nf = p.get("old_finish"), p.get("new_finish")
             fd = p.get("finish_delta_days")
             if fd is None:
-                lines.append(f"  Finish: {of or 'n/a'} → {nf or 'n/a'}")
+                lines.append(f"Finish: {of or 'n/a'} to {nf or 'n/a'}")
             else:
                 sign = "+" if fd >= 0 else ""
                 lines.append(
-                    f"  Finish: {of or 'n/a'} → {nf or 'n/a'}"
-                    f"  ({sign}{fd} day{'s' if abs(fd) != 1 else ''})"
+                    f"Finish: {of or 'n/a'} to {nf or 'n/a'}"
+                    f", {sign}{fd} day{'s' if abs(fd) != 1 else ''}"
                 )
             oc = p.get("old_cost", 0.0)
             nc = p.get("new_cost", 0.0)
             cd = p.get("cost_delta", 0.0)
             sign = "+" if cd >= 0 else ""
-            lines.append(f"  Cost:   {oc:,.2f} → {nc:,.2f}  ({sign}{cd:,.2f})")
+            lines.append(f"Cost: {oc:,.2f} to {nc:,.2f}, {sign}{cd:,.2f}")
         self._delta_display.setPlainText("\n".join(lines))
 
     # ------------------------------------------------------------------
@@ -208,6 +217,7 @@ class PmScenarioDialog(QDialog):
     # ------------------------------------------------------------------
     def _update_delta(self) -> None:
         """Recompute the before/after delta for the current scenario."""
+        self._delta_failed = ""
         sc = self._current_scenario()
         if sc is None:
             self._delta_display.clear()
@@ -231,7 +241,8 @@ class PmScenarioDialog(QDialog):
         try:
             delta = scenario_delta([(proj, self._tasks)], fin_sc, date.today())
         except Exception as exc:  # keep the dialog usable on bad input
-            self._delta_display.setPlainText(f"(delta unavailable: {exc})")
+            self._delta_failed = f"Error: no comparison, {exc}"
+            self._delta_display.setPlainText(self._delta_failed)
             return
         self.setDelta(delta)
 
@@ -248,6 +259,16 @@ class PmScenarioDialog(QDialog):
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
+    def _say(self, text: str, kind=RESULT) -> None:
+        announcer_for(self._win).say(text, kind, source=self)
+
+    def _say_change(self, text: str) -> None:
+        """Say an override change, or why it could not be compared."""
+        if self._delta_failed:
+            self._say(self._delta_failed, ERROR)
+        else:
+            self._say(text)
+
     def _current_scenario(self) -> PmScenario | None:
         idx = self._scenario_list.currentRow()
         if 0 <= idx < len(self._scenarios):
@@ -260,13 +281,16 @@ class PmScenarioDialog(QDialog):
         self._scenarios.append(sc)
         self._scenario_list.addItem(name)
         self._scenario_list.setCurrentRow(len(self._scenarios) - 1)
+        self._say(f"Scenario added: {name}")
 
     def _on_remove_scenario(self) -> None:
         idx = self._scenario_list.currentRow()
         if idx < 0:
+            self._say("Error: no scenario selected", ERROR)
             return
-        self._scenarios.pop(idx)
+        gone = self._scenarios.pop(idx)
         self._scenario_list.takeItem(idx)
+        self._say(f"Scenario removed: {gone.name}")
 
     def _on_scenario_changed(self, idx: int) -> None:
         self._override_table.setRowCount(0)
@@ -290,6 +314,7 @@ class PmScenarioDialog(QDialog):
         self._append_override_row(tid, fld, orig, new_val)
         self._new_value_edit.clear()
         self._update_delta()
+        self._say_change(f"Override added: {tid} {fld} {new_val}")
 
     def _get_original(self, tid: str, fld: str) -> str:
         for t in self._tasks:
@@ -316,7 +341,9 @@ class PmScenarioDialog(QDialog):
     def _on_remove_override(self) -> None:
         row = self._override_table.currentRow()
         if row < 0:
+            self._say("Error: no override selected", ERROR)
             return
+        said = "Override removed"
         sc = self._current_scenario()
         if sc is not None:
             tid_item = self._override_table.item(row, 0)
@@ -324,12 +351,14 @@ class PmScenarioDialog(QDialog):
             if tid_item and fld_item:
                 tid = tid_item.text()
                 fld = fld_item.text()
+                said = f"Override removed: {tid} {fld}"
                 if tid in sc.overrides:
                     sc.overrides[tid].pop(fld, None)
                     if not sc.overrides[tid]:
                         del sc.overrides[tid]
         self._override_table.removeRow(row)
         self._update_delta()
+        self._say_change(said)
 
     def _on_apply(self) -> None:
         self._apply = True

@@ -28,6 +28,7 @@ from .._qtcompat import (
     QPushButton,
     QVBoxLayout,
 )
+from ..announce import ECHO, ERROR, RESULT, announcer_for
 
 # QDesktopServices / QUrl are not re-exported by _qtcompat, so "Open macros
 # folder" falls back to os.startfile on Windows (see _open_macros_folder).
@@ -69,12 +70,14 @@ class MacroManagerDialog(QDialog):
 
         root.addWidget(QLabel("Macros:", self))
         self._list = QListWidget(self)
+        self._list.setAccessibleName("Macros")
         self._list.currentRowChanged.connect(self._on_selection)
         self._list.itemDoubleClicked.connect(lambda _i: self.run_selected())
         root.addWidget(self._list, 1)
 
         self._desc = QPlainTextEdit(self)
         self._desc.setReadOnly(True)
+        self._desc.setAccessibleName("Macro description")
         self._desc.setMaximumHeight(90)
         self._desc.setPlaceholderText("Select a macro to see its description.")
         root.addWidget(self._desc)
@@ -97,6 +100,9 @@ class MacroManagerDialog(QDialog):
 
         self._status = QLabel("", self)
         root.addWidget(self._status)
+
+    def _say(self, text: str, kind=RESULT) -> None:
+        announcer_for(self._win).say(text, kind, source=self, show=self._status.setText)
 
     # ------------------------------------------------------------------ #
     def _gather(self) -> list[tuple[str, str, str, object]]:
@@ -136,15 +142,16 @@ class MacroManagerDialog(QDialog):
         self._rows = self._gather()
         self._list.clear()
         for name, source, _desc, _runner in self._rows:
-            self._list.addItem(f"{name}    [{source}]")
+            self._list.addItem(f"{name}, {source}")
         self._desc.setPlainText("")
         if self._rows:
             self._list.setCurrentRow(0)
             self._run_btn.setEnabled(True)
-            self._status.setText(f"{len(self._rows)} macro(s)")
+            count = len(self._rows)
+            self._status.setText("1 macro" if count == 1 else f"{count} macros")
         else:
             self._run_btn.setEnabled(False)
-            self._status.setText("no macros — load a macro file or drop one in the macros folder")
+            self._status.setText("No macros. Load a macro file, or put one in the macros folder.")
 
     # ------------------------------------------------------------------ #
     def _on_selection(self, row: int) -> None:
@@ -163,15 +170,19 @@ class MacroManagerDialog(QDialog):
         """Run the selected macro, catching and surfacing any error."""
         current = self._current()
         if current is None:
-            self._status.setText("nothing selected")
+            self._say("Error: no macro selected", ERROR)
             return
         name, source, _desc, runner = current
         try:
             runner()
         except Exception as exc:  # never let a bad macro crash the GUI
-            self._status.setText(f"error running {name!r}: {exc}")
+            self._say(f"Error: macro {name} failed: {exc}", ERROR)
             return
-        self._status.setText(f"ran {source} macro {name!r}")
+        if source == "macro":
+            # It runs in the background; the window says when it starts and ends.
+            self._say(f"Macro started: {name}", ECHO)
+        else:
+            self._say(f"Macro run: {name}")
 
     # ------------------------------------------------------------------ #
     def _load_file(self) -> None:
@@ -179,6 +190,7 @@ class MacroManagerDialog(QDialog):
         if callable(loader):
             loader()
         self.refresh()
+        self._say(self._status.text())
 
     def _open_macros_folder(self):
         from .. import _qtcompat  # noqa: F401 - kept for parity with imports
@@ -191,14 +203,14 @@ class MacroManagerDialog(QDialog):
             pass
         if _HAVE_DESKTOP_SERVICES:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
-            self._status.setText(f"opened {path}")
+            self._say(f"Folder opened: {path}")
             return
         try:
             os.startfile(str(path))  # type: ignore[attr-defined]  # Windows only
-            self._status.setText(f"opened {path}")
+            self._say(f"Folder opened: {path}")
         except (AttributeError, OSError) as exc:
             # Non-Windows or no handler — surface the path, don't crash.
-            self._status.setText(f"macros folder: {path} ({exc})")
+            self._say(f"Error: folder not opened: {path} ({exc})", ERROR)
 
     # ------------------------------------------------------------------ #
     def _macro_names(self) -> list[tuple[str, str]]:

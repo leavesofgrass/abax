@@ -32,6 +32,7 @@ from .._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
+from ..announce import ERROR, RESULT, announcer_for
 from ...core import whatif
 from ...core.errors import FormulaError
 from ...core.reference import iter_range, parse_a1, to_a1
@@ -97,12 +98,15 @@ class WhatIfDialog(QDialog):
     def _sheet(self):
         return self._win._doc.workbook.sheet
 
+    def _say(self, text: str, kind=RESULT) -> None:
+        announcer_for(self._win).say(text, kind, source=self, show=self._readout.setText)
+
     def _after_write(self, message: str = "") -> None:
         """Mark the document dirty and repaint the grid after writing results."""
         self._win._doc.mark_dirty()
         self._win.refresh_table()
         if message:
-            self._readout.setText(message)
+            self._say(message)
 
     @staticmethod
     def _cell_text(sheet, val) -> str:
@@ -138,7 +142,8 @@ class WhatIfDialog(QDialog):
             else:
                 sheet.set_cell(r0 + i, c0, whatif._value_to_text(v))
                 sheet.set_cell(r0 + i, c0 + 1, self._cell_text(sheet, res))
-        self._after_write(f"One-variable table: {len(results)} rows written.")
+        self._after_write(
+            f"{len(results)} result{'s' if len(results) != 1 else ''} written at {output_cell}")
         return results
 
     def run_two_var(
@@ -171,7 +176,7 @@ class WhatIfDialog(QDialog):
             for j, res in enumerate(grid[i]):
                 sheet.set_cell(r0 + 1 + i, c0 + 1 + j, self._cell_text(sheet, res))
         self._after_write(
-            f"Two-variable table: {len(col_values)}x{len(row_values)} grid written."
+            f"{len(col_values)} by {len(row_values)} table written at {output_cell}"
         )
         return grid
 
@@ -199,22 +204,24 @@ class WhatIfDialog(QDialog):
         if scenario is None:
             raise KeyError(name)
         self._last_prior = whatif.apply(scenario, self._sheet)
-        self._after_write(f"Applied scenario {name!r}.")
+        self._after_write(f"Scenario applied: {name}")
         return self._last_prior
 
     def undo_scenario(self) -> None:
         """Restore the values captured by the most recent :meth:`apply_scenario`."""
         if not self._last_prior:
+            self._say("Nothing to undo")
             return
         whatif.apply(whatif.Scenario("undo", dict(self._last_prior)), self._sheet)
         self._last_prior = {}
-        self._after_write("Scenario undone.")
+        self._after_write("Scenario undone")
 
     # --- UI ---------------------------------------------------------------
 
     def _build(self) -> None:
         root = QVBoxLayout(self)
         tabs = QTabWidget(self)
+        tabs.setAccessibleName("What-if sections")
         tabs.addTab(self._build_one_var_tab(), "One-variable")
         tabs.addTab(self._build_two_var_tab(), "Two-variable")
         tabs.addTab(self._build_scenario_tab(), "Scenarios")
@@ -285,6 +292,8 @@ class WhatIfDialog(QDialog):
         add.clicked.connect(self._on_add_scenario)
         outer.addWidget(add)
         self._sc_list = QComboBox(page)
+        self._sc_list.setAccessibleName("Scenario")
+        outer.addWidget(QLabel("Scenario:", page))
         outer.addWidget(self._sc_list)
         bar = QHBoxLayout()
         apply_btn = QPushButton("Apply", page)
@@ -366,11 +375,13 @@ class WhatIfDialog(QDialog):
             QMessageBox.warning(self, "What-if", "Enter at least one A1=value change.")
             return
         self.add_scenario(name, changes)
-        self._readout.setText(f"Scenario {name!r} saved ({len(changes)} cells).")
+        self._say(f"Scenario saved: {name}, "
+                  f"{len(changes)} cell{'s' if len(changes) != 1 else ''}")
 
     def _on_apply_scenario(self) -> None:
         name = self._sc_list.currentText().strip()
         if not name:
+            self._say("Error: no scenario chosen", ERROR)
             return
         try:
             self.apply_scenario(name)

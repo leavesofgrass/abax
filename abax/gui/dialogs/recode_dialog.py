@@ -17,18 +17,19 @@ from .._qtcompat import (
     QPushButton,
     QVBoxLayout,
 )
+from ..announce import RESULT
 from ...core import recode as R
 from ...core.reference import parse_range, to_a1
 
 # per-op hint for the Options field
 _HINTS = {
-    "retype": "target type: int | float | bool | date | text",
-    "fill_missing": "method[:fill] — value:0 | mean | median | ffill | bfill | zero",
+    "retype": "target type: int, float, bool, date or text",
+    "fill_missing": "value:0 (any fill), mean, median, ffill, bfill or zero",
     "strip_whitespace": "(no options)",
-    "to_case": "upper | lower | title",
+    "to_case": "upper, lower or title",
     "standardize_dates": "output format (default %Y-%m-%d)",
-    "map_values": "old=new, old2=new2  (default after a trailing ',' => *)",
-    "normalize": "minmax | zscore",
+    "map_values": "old=new, old2=new2 (add a last , * to blank the rest)",
+    "normalize": "minmax or zscore",
     "clip": "low,high  (blank side = unbounded, e.g. 0, or ,100)",
 }
 
@@ -67,7 +68,9 @@ class RecodeDialog(QDialog):
     def _update_hint(self) -> None:
         key = self._op.currentData()
         doc = R.OPERATIONS[key].get("doc", "")
-        self._hint.setText(f"{doc}\nOptions: {_HINTS.get(key, '')}")
+        hint = _HINTS.get(key, "")
+        self._hint.setText(f"{doc}\nOptions: {hint}")
+        self._opts.setAccessibleDescription(hint)
 
     def _run_op(self, key, values, opt):
         if key == "retype":
@@ -126,5 +129,6 @@ class RecodeDialog(QDialog):
         self._win._doc.mark_dirty()
         self._win.refresh_table()
         self._win._set_status(
-            f"{R.OPERATIONS[key]['label']}: recoded {changed} cell(s)")
+            f"{changed} cell{'s' if changed != 1 else ''} recoded, "
+            f"{R.OPERATIONS[key]['label']}", RESULT)
         self.accept()

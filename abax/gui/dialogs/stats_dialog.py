@@ -24,6 +24,7 @@ from .._qtcompat import (
     QPushButton,
     QVBoxLayout,
 )
+from ..announce import RESULT
 from ...core.reference import index_to_col, parse_a1, parse_range, to_a1
 from ...engine import analysis as A
 
@@ -71,14 +72,16 @@ class StatsDialog(QDialog):
         opts = QHBoxLayout()
         self._paired = QCheckBox("Paired (t-test)", self)
         self._method = QComboBox(self)
+        self._method.setAccessibleName("Correlation method")
         self._method.addItems(["pearson", "spearman"])
         opts.addWidget(self._paired)
-        opts.addWidget(QLabel("correlation:", self))
+        opts.addWidget(QLabel("Correlation:", self))
         opts.addWidget(self._method)
         opts.addStretch(1)
         layout.addLayout(opts)
 
         self._results = QPlainTextEdit(self)
+        self._results.setAccessibleName("Analysis results")
         self._results.setReadOnly(True)
         self._results.setStyleSheet(
             "QPlainTextEdit { font-family: Consolas, monospace; font-size: 12px; }")
@@ -129,7 +132,7 @@ class StatsDialog(QDialog):
             return A.correlation(cols, names, method=self._method.currentText())
         if key == "linear_regression":
             if len(cols) < 2:
-                raise A.AnalysisError("regression needs a Y column then ≥1 X column")
+                raise A.AnalysisError("regression needs a Y column then at least one X column")
             return A.linear_regression(cols[0], cols[1:], names)
         if key == "normality":
             return A.normality(cols[0])
@@ -160,12 +163,13 @@ class StatsDialog(QDialog):
             return
         self._write_table(result.table, self._out.text())
         self._results.setPlainText(
-            f"{result.title}\n" + "-" * len(result.title) + "\n"
+            f"{result.title}\n"
             + "\n".join(result.summary)
             + f"\n\n(result table written at {self._out.text()})")
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        self._win._set_status(f"{result.title}: {result.summary[0] if result.summary else 'done'}")
+        self._win._set_status(
+            f"{result.title}: {result.summary[0] if result.summary else 'done'}", RESULT)
 
     def _write_table(self, rows, top_left: str) -> None:
         r0, c0 = parse_a1(top_left)

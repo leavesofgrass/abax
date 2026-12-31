@@ -3,7 +3,7 @@
 :class:`GraphPanel` lays out a small input form with a *Compute* button, a
 read-only results readout, an :class:`~._xyplot.XYPlot`, a written summary
 (which is also the chart's accessible description), the same data as a table,
-and a *Data → new sheet* button. Nothing on it is available only as a picture.
+and a *Data to new sheet* button. Nothing on it is available only as a picture.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from .._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
+from ..announce import RESULT
 
 
 def format_rows(rows: list[tuple[str, str]]) -> str:
@@ -50,13 +51,13 @@ def rows_to_new_sheet(win, title: str, headers: list[str], rows: list[tuple]) ->
     wb.active = len(wb.sheets) - 1
     win._doc.mark_dirty()
     win.refresh_table()
-    win._set_status(f"{base} data -> sheet '{name}'")
+    win._set_status(f"Sheet added: {name}", RESULT)
     return name
 
 
 class GraphPanel(QWidget):
     """Shared layout: form + Compute, a results readout, the graph, the same
-    data as a table, and *Data → new sheet*."""
+    data as a table, and *Data to new sheet*."""
 
     def __init__(self, parent, window, chart_name: str, table_name: str,
                  headers: list[str]) -> None:
@@ -89,7 +90,7 @@ class GraphPanel(QWidget):
         self.table.setAccessibleName(table_name)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         right.addWidget(self.table, 2)
-        self.to_sheet = QPushButton("&Data → new sheet", self)
+        self.to_sheet = QPushButton("&Data to new sheet", self)
         self.to_sheet.setAccessibleDescription("Copy the graph's data table into a new worksheet")
         self.to_sheet.clicked.connect(self._to_sheet)
         right.addWidget(self.to_sheet)

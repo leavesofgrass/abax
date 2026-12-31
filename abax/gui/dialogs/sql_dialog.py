@@ -18,6 +18,7 @@ from .._qtcompat import (
     QTableWidgetItem,
     QVBoxLayout,
 )
+from ..announce import ERROR, RESULT, announcer_for
 from ...core import sqlsheets
 
 
@@ -36,6 +37,7 @@ class SqlDialog(QDialog):
         names = ", ".join(s.name for s in self._win._doc.workbook.sheets)
         root.addWidget(QLabel(f"Tables (one per sheet): {names}", self))
         self._sql = QPlainTextEdit(self)
+        self._sql.setAccessibleName("SQL query")
         self._sql.setPlaceholderText("SELECT * FROM Sheet1 WHERE ...")
         self._sql.setMaximumHeight(120)
         root.addWidget(self._sql)
@@ -43,7 +45,7 @@ class SqlDialog(QDialog):
         bar = QHBoxLayout()
         run = QPushButton("Run  (F5)", self)
         run.clicked.connect(self.run_query)
-        self._to_sheet = QPushButton("Results -> new sheet", self)
+        self._to_sheet = QPushButton("Results to new sheet", self)
         self._to_sheet.clicked.connect(self._results_to_sheet)
         self._to_sheet.setEnabled(False)
         bar.addWidget(run)
@@ -52,13 +54,18 @@ class SqlDialog(QDialog):
         root.addLayout(bar)
 
         self._table = QTableWidget(0, 0, self)
+        self._table.setAccessibleName("Query results")
         root.addWidget(self._table, 1)
         self._status = QLabel("", self)
         root.addWidget(self._status)
 
+    def _say(self, text: str, kind=RESULT) -> None:
+        announcer_for(self._win).say(text, kind, source=self, show=self._status.setText)
+
     def run_query(self) -> None:
         query = self._sql.toPlainText().strip()
         if not query:
+            self._say("Error: query is empty", ERROR)
             return
         sheets = {s.name: s for s in self._win._doc.workbook.sheets}
         try:
@@ -73,7 +80,8 @@ class SqlDialog(QDialog):
             for c, val in enumerate(row):
                 self._table.setItem(r, c, QTableWidgetItem("" if val is None else str(val)))
         self._to_sheet.setEnabled(bool(self._columns))
-        self._status.setText(f"{len(self._rows)} row(s)")
+        count = len(self._rows)
+        self._say(f"{count} row{'s' if count != 1 else ''}")
 
     def _results_to_sheet(self) -> None:
         if not self._columns:
@@ -93,7 +101,7 @@ class SqlDialog(QDialog):
         wb.active = len(wb.sheets) - 1
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        self._win._set_status(f"query results -> sheet '{name}'")
+        self._win._set_status(f"Sheet added: {name}", RESULT)
         self.accept()
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)

@@ -4,7 +4,7 @@ A read-only, filterable view over the pure-stdlib reference data in
 :mod:`abax.core.science.rf_bands`. Type in the filter box to narrow both tables
 (by band name / frequency text). Like the calculator, values flow into the grid:
 double-click a cell (or select it and press "Send to cell") to write that value
-into the current grid cell(s); "Bands -> new sheet" drops the whole band plan into
+into the current grid cell(s); "Bands to new sheet" drops the whole band plan into
 the workbook. The window is non-modal so you can re-aim the grid selection between
 sends.
 """
@@ -21,12 +21,13 @@ from .._qtcompat import (
     QTableWidgetItem,
     QVBoxLayout,
 )
+from ..announce import ERROR, RESULT
 from ...core.science import rf_bands
 
 _C = 299_792_458.0
 
-_BAND_HEADERS = ("Band", "Low (MHz)", "High (MHz)", "Width (MHz)", "λ mid (m)")
-_TONE_HEADERS = ("#", "Tone (Hz)")
+_BAND_HEADERS = ("Band", "Low (MHz)", "High (MHz)", "Width (MHz)", "Mid wavelength (m)")
+_TONE_HEADERS = ("Number", "Tone (Hz)")
 
 
 def _band_rows() -> list[tuple[str, str, str, str, str]]:
@@ -46,7 +47,7 @@ class RfReferenceDialog(QDialog):
     def __init__(self, window) -> None:
         super().__init__(window)
         self._win = window
-        self.setWindowTitle("RF reference — bands & CTCSS")
+        self.setWindowTitle("RF reference, bands and CTCSS")
         self.setModal(False)          # like the calculator: leave the grid usable
         self.resize(560, 640)
         self._bands = _band_rows()
@@ -79,9 +80,9 @@ class RfReferenceDialog(QDialog):
             "current grid cell.", self))
 
         bar = QHBoxLayout()
-        send = QPushButton("Send to cell ->", self)
+        send = QPushButton("Send to cell", self)
         send.clicked.connect(self._send_selected)
-        to_sheet = QPushButton("Bands -> new sheet", self)
+        to_sheet = QPushButton("Bands to new sheet", self)
         to_sheet.clicked.connect(self._bands_to_sheet)
         close = QPushButton("Close", self)
         close.clicked.connect(self.close)
@@ -116,18 +117,18 @@ class RfReferenceDialog(QDialog):
         table = self._active_table or self._band_table
         item = table.currentItem()
         if item is None or not item.text():
-            self._win._set_status("select a value in the table first")
+            self._win._set_status("Error: no value selected", ERROR)
             return
         self._send_value(item.text())
 
     def _send_value(self, value: str) -> None:
         """Write ``value`` into the grid's current selection (undoable), mirroring
-        the calculator's *send value -> cell*."""
+        the calculator's *send value to cell*."""
         from ...core.reference import to_a1
 
         win = self._win
         r1, c1, r2, c2 = win._selected_bounds()
-        win._doc.checkpoint("RF reference -> cell")
+        win._doc.checkpoint("RF reference to cell")
         sheet = win._doc.workbook.sheet
         for r in range(r1, r2 + 1):
             for c in range(c1, c2 + 1):
@@ -137,8 +138,9 @@ class RfReferenceDialog(QDialog):
         if r1 == r2 and c1 == c2:
             win._table.setCurrentCell(r1, c1)
         count = (r2 - r1 + 1) * (c2 - c1 + 1)
-        win._set_status(f"sent {value} to {to_a1(r1, c1)}"
-                        + (f" +{count - 1} more cell(s)" if count > 1 else ""))
+        win._set_status(
+            f"{value} sent to {to_a1(r1, c1)}" if count == 1
+            else f"{value} sent to {count} cells from {to_a1(r1, c1)}", RESULT)
 
     def _apply_filter(self, text: str) -> None:
         needle = text.strip().lower()
@@ -163,5 +165,5 @@ class RfReferenceDialog(QDialog):
         wb.active = len(wb.sheets) - 1
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        self._win._set_status(f"band plan -> sheet '{name}'")
+        self._win._set_status(f"Sheet added: {name}", RESULT)
         self.accept()

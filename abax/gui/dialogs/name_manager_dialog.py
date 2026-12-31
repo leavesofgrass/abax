@@ -9,6 +9,7 @@ from .._qtcompat import (
     QPushButton,
     QVBoxLayout,
 )
+from ..announce import ERROR, RESULT, announcer_for
 
 
 class NameManagerDialog(QDialog):
@@ -19,6 +20,7 @@ class NameManagerDialog(QDialog):
         self.resize(320, 360)
         layout = QVBoxLayout(self)
         self._list = QListWidget(self)
+        self._list.setAccessibleName("Defined names")
         layout.addWidget(self._list)
         row = QHBoxLayout()
         go = QPushButton("Go to", self)
@@ -49,10 +51,16 @@ class NameManagerDialog(QDialog):
             tgt = parse_target(self._targets[i].split("!")[-1])
             self._win._table.setCurrentCell(tgt[0], tgt[1])
             self.accept()
+        else:
+            self._say("Error: no name selected", ERROR)
+
+    def _say(self, text: str, kind) -> None:
+        announcer_for(self._win).say(text, kind, source=self)
 
     def _delete(self) -> None:
         i = self._selected_index()
         if not (0 <= i < self._list.count()):
+            self._say("Error: no name selected", ERROR)
             return
         name = self._list.item(i).text().split("  =  ")[0]
         self._win._doc.checkpoint("delete name")
@@ -61,3 +69,4 @@ class NameManagerDialog(QDialog):
         self._win._doc.mark_dirty()
         self._win.refresh_table()
         self.refresh()
+        self._say(f"Name deleted: {name}", RESULT)

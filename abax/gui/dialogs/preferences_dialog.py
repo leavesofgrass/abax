@@ -207,7 +207,7 @@ class PreferencesDialog(QDialog):
         a11y_box = QGroupBox("Accessibility", page)
         form = QFormLayout(a11y_box)
         self._high_contrast = QCheckBox(
-            "High-contrast mode (bolder colours, stronger focus outline)", a11y_box)
+            "High-contrast mode (bolder colors, stronger focus outline)", a11y_box)
         form.addRow(self._high_contrast)
         self._speak_on_move = QCheckBox(
             "Speak the active cell as I move (text-to-speech)", a11y_box)
@@ -340,7 +340,7 @@ class PreferencesDialog(QDialog):
         perf_hint = QLabel(
             "Keep at most this many cells resident per sheet and spill the rest to a "
             "temp file — trades memory for latency (applies to files opened "
-            "afterwards). 0 = Auto (the default): only sheets with ≥ 100,000 "
+            "afterwards). 0 = Auto (the default): only sheets with at least 100,000 "
             "populated cells are windowed, at 50,000 resident cells — small "
             "workbooks are untouched. A positive value windows every sheet at that "
             "capacity; Never disables windowing entirely. Formula chains of any "

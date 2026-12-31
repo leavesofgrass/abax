@@ -18,6 +18,7 @@ from .._qtcompat import (
     QMessageBox,
     QPushButton,
 )
+from ..announce import RESULT
 from ...core.reference import parse_a1, parse_range, to_a1
 from ...core.science import fft as F
 from ...core.science import filters as FL
@@ -31,17 +32,17 @@ _OPS = [
     "Power spectrum",
     "Moving average (window)",
     "Exponential smoothing (alpha)",
-    "Normalize — minmax",
-    "Normalize — zscore",
+    "Normalize, minmax",
+    "Normalize, zscore",
     "Detrend",
     "Cumulative sum",
     "Autocorrelation",
     "Hann window",
-    "Butterworth low-pass (cutoff 0–0.5)",
-    "Butterworth high-pass (cutoff 0–0.5)",
-    "FIR low-pass (cutoff 0–0.5)",
-    "Spectrogram dB (frame=param)",
-    "Welch PSD dB (param=sample rate; 2 cols = I/Q)",
+    "Butterworth low-pass (cutoff 0 to 0.5)",
+    "Butterworth high-pass (cutoff 0 to 0.5)",
+    "FIR low-pass (cutoff 0 to 0.5)",
+    "Spectrogram dB (parameter = frame size)",
+    "Welch PSD dB (parameter = sample rate; 2 columns = I/Q)",
     "RMS (status only)",
 ]
 
@@ -60,11 +61,11 @@ class SignalDialog(QDialog):
         self._op = QComboBox(self)
         self._op.addItems(_OPS)
         self._param = QLineEdit("3", self)
-        self._param.setToolTip("window size (MA), alpha 0–1 (EWMA), or sample rate (FFT)")
+        self._param.setToolTip("window size (MA), alpha 0 to 1 (EWMA), or sample rate (FFT)")
         self._out = QLineEdit(to_a1(r1, max(0, c2 + 2)), self)
         form.addRow("Samples (range):", self._in)
         form.addRow("Operation:", self._op)
-        form.addRow("Param:", self._param)
+        form.addRow("Parameter:", self._param)
         form.addRow("Output top-left:", self._out)
         btn = QPushButton("Apply", self)
         btn.clicked.connect(self._apply)
@@ -125,7 +126,8 @@ class SignalDialog(QDialog):
         self._win._doc.mark_dirty()
         self._win.refresh_table()
         kind = "I/Q two-sided" if is_iq else "real one-sided"
-        self._win._set_status(f"Welch PSD ({kind}, {len(freqs)} bins, seg={seg})")
+        self._win._set_status(
+            f"Welch PSD: {len(freqs)} bins, {kind}, segment {seg}", RESULT)
         self.accept()
 
     def _write_cols(self, cols: list[list[float]], top_left: str) -> None:
@@ -147,9 +149,9 @@ class SignalDialog(QDialog):
             return [S.moving_average(data, int(float(param)))]
         if op.startswith("Exponential"):
             return [S.exponential_smoothing(data, float(param))]
-        if op == "Normalize — minmax":
+        if op == "Normalize, minmax":
             return [S.normalize(data, "minmax")]
-        if op == "Normalize — zscore":
+        if op == "Normalize, zscore":
             return [S.normalize(data, "zscore")]
         if op == "Detrend":
             return [S.detrend(data)]
@@ -193,7 +195,7 @@ class SignalDialog(QDialog):
             QMessageBox.warning(self, "Signal", str(exc))
             return
         if isinstance(result, float):
-            self._win._set_status(f"{op}: {_fmt(result)}")
+            self._win._set_status(f"{op.split(' (')[0]}: {_fmt(result)}", RESULT)
             self.accept()
             return
         if result is None:
@@ -201,7 +203,8 @@ class SignalDialog(QDialog):
         self._write_cols(result, self._out.text())
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        self._win._set_status(f"signal: {op} ({len(result[0])} rows)")
+        self._win._set_status(
+            f"{op.split(' (')[0]}: {len(result[0])} rows at {self._out.text()}", RESULT)
         self.accept()
 
 

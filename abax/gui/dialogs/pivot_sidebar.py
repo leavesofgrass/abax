@@ -2,7 +2,7 @@
 
 Mirrors Excel's PivotTable Fields pane: a list of source columns and four drop
 areas — **Filters**, **Columns**, **Rows**, **Values**. Fields are dragged (or,
-for reliability/accessibility, added with the ``→`` buttons) from the source list
+for reliability/accessibility, added with the *To rows* and similar buttons) from the source list
 into the areas; a live preview updates on every change and **Insert** writes the
 result into the sheet at an anchor cell.
 
@@ -33,9 +33,10 @@ from .._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
+from ..announce import ERROR, RESULT, announcer_for
 from ...core import pivot as P
 from ...core.pivotspec import ALL, PivotSpec, build_pivot, field_names, filter_values
-from ...core.reference import parse_a1, parse_range, to_a1
+from ...core.reference import FormulaError, parse_a1, parse_range, to_a1
 
 _FIELD_ROLE = Qt.ItemDataRole.UserRole
 _AGG_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -70,6 +71,7 @@ class PivotSidebar(QDockWidget):
     def __init__(self, window) -> None:
         super().__init__("PivotTable Fields", window)
         self._win = window
+        self._kind = RESULT  # what the status line holds
         self.setObjectName("PivotSidebar")
         self._build()
 
@@ -85,20 +87,23 @@ class PivotSidebar(QDockWidget):
         src_row = QHBoxLayout()
         src_row.addWidget(QLabel("Data range:"))
         self._range = QLineEdit(self._default_range())
+        self._range.setAccessibleName("Data range")
         src_row.addWidget(self._range)
         load = QPushButton("Load fields")
-        load.clicked.connect(self.reload_fields)
+        load.clicked.connect(lambda _=False: self.load_fields())
         src_row.addWidget(load)
         outer.addLayout(src_row)
 
         # Source field list + add-to buttons.
         outer.addWidget(QLabel("Fields:"))
         self._source = _FieldArea("source", None, source=True)
+        self._source.setAccessibleName("Fields")
         outer.addWidget(self._source)
         add_row = QHBoxLayout()
-        for label, kind in (("→ Rows", "rows"), ("→ Cols", "columns"),
-                            ("→ Values", "values"), ("→ Filter", "filters")):
+        for label, kind in (("To rows", "rows"), ("To columns", "columns"),
+                            ("To values", "values"), ("To filters", "filters")):
             b = QPushButton(label)
+            b.setAccessibleName(f"Add field to {kind}")
             b.clicked.connect(lambda _=False, k=kind: self._add_selected_source(k))
             add_row.addWidget(b)
         outer.addLayout(add_row)
@@ -111,6 +116,7 @@ class PivotSidebar(QDockWidget):
             lay = QVBoxLayout(box)
             area = _FieldArea(kind, self._on_changed)
             area.itemSelectionChanged.connect(self._sync_agg_combo)
+            area.setAccessibleName(f"{title} area")
             self._areas[kind] = area
             lay.addWidget(area)
             outer.addWidget(box)
@@ -119,6 +125,7 @@ class PivotSidebar(QDockWidget):
         filt_row = QHBoxLayout()
         filt_row.addWidget(QLabel("Keep value:"))
         self._filter_combo = QComboBox()
+        self._filter_combo.setAccessibleName("Keep value")
         self._filter_combo.setEnabled(False)
         self._filter_combo.currentIndexChanged.connect(self._apply_filter_value)
         filt_row.addWidget(self._filter_combo)
@@ -127,8 +134,9 @@ class PivotSidebar(QDockWidget):
 
         # Values aggregation + remove.
         agg_row = QHBoxLayout()
-        agg_row.addWidget(QLabel("Summarize:"))
+        agg_row.addWidget(QLabel("Summarize by:"))
         self._agg = QComboBox()
+        self._agg.setAccessibleName("Summarize by")
         for key, label in P.AGGREGATIONS.items():
             self._agg.addItem(label, key)
         self._agg.currentIndexChanged.connect(self._apply_agg_to_selected)
@@ -143,8 +151,9 @@ class PivotSidebar(QDockWidget):
         self._totals = QCheckBox("Grand totals")
         self._totals.stateChanged.connect(self._on_changed)
         opt_row.addWidget(self._totals)
-        opt_row.addWidget(QLabel("% of:"))
+        opt_row.addWidget(QLabel("Percent of:"))
         self._pct = QComboBox()
+        self._pct.setAccessibleName("Percent of")
         self._pct.addItem("none", None)
         for m in ("grand", "row", "col"):
             self._pct.addItem(m, m)
@@ -155,11 +164,13 @@ class PivotSidebar(QDockWidget):
         # Preview + insert.
         outer.addWidget(QLabel("Preview:"))
         self._preview = QTableWidget(0, 0)
+        self._preview.setAccessibleName("Pivot preview")
         self._preview.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         outer.addWidget(self._preview)
         ins_row = QHBoxLayout()
         ins_row.addWidget(QLabel("Insert at:"))
         self._out = QLineEdit("A1")
+        self._out.setAccessibleName("Insert at cell")
         ins_row.addWidget(self._out)
         ins_btn = QPushButton("Insert into sheet")
         ins_btn.clicked.connect(self.do_insert)
@@ -171,6 +182,18 @@ class PivotSidebar(QDockWidget):
 
         self.setWidget(root)
         self.reload_fields()
+
+    # -- status line -------------------------------------------------------
+
+    def _note(self, text: str, kind=RESULT) -> None:
+        """Show *text*. Nothing is spoken until :meth:`_speak`."""
+        self._kind = kind
+        self._status.setText(text)
+
+    def _speak(self) -> None:
+        """Say what the status line holds. For the reader's own actions only."""
+        announcer_for(self._win).say(self._status.text(), self._kind, source=self,
+                                     show=self._status.setText)
 
     # -- data access -------------------------------------------------------
 
@@ -196,13 +219,20 @@ class PivotSidebar(QDockWidget):
             out.append(row)
         return out
 
+    def load_fields(self) -> None:
+        """The *Load fields* button: reload, then say how it went."""
+        self.reload_fields()
+        self._speak()
+
     def reload_fields(self) -> None:
         """Repopulate the source list from the current data range's header."""
         try:
             names = field_names(self._rows())
-        except Exception as exc:  # noqa: BLE001 — bad range → empty, with a note
-            self._status.setText(f"range error: {exc}")
-            names = []
+        except Exception as exc:  # noqa: BLE001 — bad range: empty, with a note
+            self._source.clear()
+            self._clear_preview()
+            self._note(f"Error: data range not read, {exc}", ERROR)
+            return
         self._source.clear()
         for name in names:
             self._source.addItem(name)
@@ -345,22 +375,29 @@ class PivotSidebar(QDockWidget):
 
     def _on_changed(self) -> None:
         self.refresh_preview()
+        self._speak()
 
     def build(self) -> "list[list[str]] | None":
         """Return the pivot result, or ``None`` (with a status note) on error."""
         try:
             return build_pivot(self._rows(), self.current_spec())
-        except (P.PivotError, ValueError) as exc:
-            self._status.setText(str(exc))
+        except FormulaError as exc:
+            self._note(f"Error: data range not read, {exc}", ERROR)
             return None
+        except (P.PivotError, ValueError) as exc:
+            self._note(str(exc))
+            return None
+
+    def _clear_preview(self) -> None:
+        self._preview.setRowCount(0)
+        self._preview.setColumnCount(0)
 
     def refresh_preview(self) -> None:
         out = self.build()
         if out is None:
-            self._preview.setRowCount(0)
-            self._preview.setColumnCount(0)
+            self._clear_preview()
             return
-        self._status.setText(f"{len(out) - 1} row(s) × {len(out[0]) if out else 0} col(s)")
+        self._note(f"{len(out) - 1} rows by {len(out[0]) if out else 0} columns")
         shown = out[:_PREVIEW_CAP + 1]
         self._preview.setColumnCount(len(shown[0]) if shown else 0)
         self._preview.setRowCount(max(0, len(shown) - 1))
@@ -386,4 +423,5 @@ class PivotSidebar(QDockWidget):
                 sheet.set_cell(r0 + i, c0 + j, str(val))
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        self._status.setText(f"inserted {len(out) - 1} row(s) at {self._out.text()}")
+        self._note(f"{len(out) - 1} rows inserted at {self._out.text()}")
+        self._speak()
