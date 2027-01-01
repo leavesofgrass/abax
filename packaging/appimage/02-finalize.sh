@@ -83,6 +83,14 @@ os.chmod(apprun, 0o755)
 PYEOF
 echo "---- AppRun ----"; cat "$ROOT/AppRun"; echo "----------------"
 
+echo "== Make the AppDir readable by every user =="
+# The extracted AppDir is mode 0700, and many folders inside it too. A user
+# other than the packager would get "Permission denied", and appimagetool now
+# refuses to pack it. X (capital) adds execute only to folders and to files
+# that already have it.
+chmod -R a+rX "$ROOT"
+chmod a+rx "$ROOT/AppRun"
+
 echo "== Repack with appimagetool =="
 [ -x /tmp/appimagetool ] || { wget -q "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -O /tmp/appimagetool; chmod +x /tmp/appimagetool; }
 mkdir -p dist
