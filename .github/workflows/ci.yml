@@ -272,11 +272,11 @@ jobs:
 
       # Thin-env number: adapters needing the heavy optional deps
       # (numpy/pandas/pymc/…) are importorskip'd in this job, so
-      # npkernel/parquet/statfiles/… stay low. Measured 63%, floor 62.
+      # npkernel/parquet/statfiles/… stay low. Measured 67.30%, floor 67.
       - name: abax/engine coverage ratchet
         run: >
           python scripts/coverage_ratchet.py
-          --include "abax/engine/*" --floor 62 --slack 3
+          --include "abax/engine/*" --floor 67 --slack 3
 
   # ── Benchmark regression gate ──────────────────────────────────────────────
   # Runs the recalc throughput gate against scripts/bench_baseline.json and

@@ -68,6 +68,26 @@ def _tasks_in_week(tasks: list[Any], assignee: str, week: str) -> list[Any]:
     return result
 
 
+class _WorkloadTable(QTableWidget):
+    """The table, with Enter and Space reading the cell.
+
+    Qt's own "activated" signal is not sent for Enter on macOS, so the keys
+    are handled here, the same on every system.
+    """
+
+    def __init__(self, parent: QWidget, on_enter: Any) -> None:
+        super().__init__(parent)
+        self._on_enter = on_enter
+
+    def keyPressEvent(self, event: Any) -> None:  # noqa: N802
+        if (event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
+                and self.currentRow() >= 0):
+            self._on_enter(self.currentRow(), self.currentColumn())
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class ResourceView(QWidget):
     """People x weeks workload heatmap with click-to-inspect and reassign."""
 
@@ -94,7 +114,7 @@ class ResourceView(QWidget):
         self._title_label = QLabel("Resource Workload")
         layout.addWidget(self._title_label)
 
-        self._table = QTableWidget(self)
+        self._table = _WorkloadTable(self, self._say_cell)
         self._table.setAccessibleName("Resource workload table")
         self._table.setAccessibleDescription(
             "Hours of work per person and week. Each row is a person, each "
@@ -105,7 +125,6 @@ class ResourceView(QWidget):
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_context_menu)
         self._table.cellClicked.connect(self._on_cell_clicked)
-        self._table.cellActivated.connect(self._say_cell)
         layout.addWidget(self._table)
 
     # ------------------------------------------------------------------
