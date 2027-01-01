@@ -35,6 +35,11 @@ def input_range(text: str) -> tuple[int, int, int, int]:
         raise NotACell(f"Not a range: {text.strip()}") from None
 
 
+def count(n: int, noun: str) -> str:
+    """``1 row``, ``2 rows``: a number with its noun in the right form."""
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
 def refuses_in_words(title: str):
     """Decorate a dialog's slot: a bad cell or range becomes a warning box."""
     def wrap(method):

@@ -15,6 +15,7 @@ thin, drivable shell (``add_to`` / ``current_spec`` / ``refresh_preview`` /
 
 from __future__ import annotations
 
+from ._outcell import count
 from .._qtcompat import (
     QAbstractItemView,
     QCheckBox,
@@ -426,7 +427,8 @@ class PivotSidebar(QDockWidget):
         if out is None:
             self._clear_preview()
             return
-        self._note(f"{len(out) - 1} rows by {len(out[0]) if out else 0} columns")
+        self._note(f"{count(len(out) - 1, 'row')} by "
+                   f"{count(len(out[0]) if out else 0, 'column')}")
         shown = out[:_PREVIEW_CAP + 1]
         self._preview.setColumnCount(len(shown[0]) if shown else 0)
         self._preview.setRowCount(max(0, len(shown) - 1))
@@ -452,5 +454,5 @@ class PivotSidebar(QDockWidget):
                 sheet.set_cell(r0 + i, c0 + j, str(val))
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        self._note(f"{len(out) - 1} rows inserted at {self._out.text()}")
+        self._note(f"{count(len(out) - 1, 'row')} inserted at {self._out.text()}")
         self._speak()

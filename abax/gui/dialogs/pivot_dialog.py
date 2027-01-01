@@ -7,7 +7,7 @@ cross-tabulates two columns. The result block is written back into the sheet.
 
 from __future__ import annotations
 
-from ._outcell import input_range, output_cell, refuses_in_words
+from ._outcell import count, input_range, output_cell, refuses_in_words
 from .._qtcompat import (
     QCheckBox,
     QComboBox,
@@ -151,5 +151,5 @@ class PivotDialog(QDialog):
         self._win._doc.mark_dirty()
         self._win.refresh_table()
         self._win._set_status(
-            f"{len(out) - 1} rows written at {self._out.text()}, {mode}", RESULT)
+            f"{count(len(out) - 1, 'row')} written at {self._out.text()}, {mode}", RESULT)
         self.accept()
