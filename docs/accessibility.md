@@ -24,6 +24,15 @@ abax picks PySide6 when both are installed. Setting the environment variable
 `ABAX_QT_BINDING=PyQt6` forces PyQt6. Announcements also need Qt 6.8 or later.
 abax has not been tried with a screen reader on either binding.
 
+## Control names
+
+Every dialog and every project view gives its controls spoken names. An
+automated audit checks this, and no file is listed as unfinished. The audit
+cannot say whether a name is a good one. See
+[What is tested](#what-is-tested-and-how).
+
+Some project views are visual only. See [Project views](#project-views).
+
 ## Announcements
 
 abax shows messages in the status bar. It also asks the screen reader to speak
@@ -47,6 +56,19 @@ Announcements*:
 - **None**.
 
 This setting never changes what is shown.
+
+## Error messages
+
+In the main window, an error message starts with `Error:`, then the fact. Not
+every dialog uses that word yet. Some show a warning box instead.
+
+A mistyped cell or range is refused, and nothing is run. The warning reads
+`Not a cell: X` or `Not a range: X`, where `X` is what you typed. This covers
+the matrix, signal, statistics, ML and pivot dialogs. The ODE solver says
+`Not a cell: X` for its output cell.
+
+The numerical solver and the ODE solver say it in words when they divide by
+zero or the numbers grow too large.
 
 ## Read status
 
@@ -96,7 +118,8 @@ The name of the area is announced. The calculator is a separate window, so `F6`
 does not stop at it.
 
 The formula bar saves only when you press `Enter`. If you leave it with `F6` or
-`Tab`, what you typed is not saved, and nothing says so.
+`Tab`, abax says "Formula kept, not entered". The text stays in the bar, so you
+can go back and press `Enter`. It is lost if you move to another cell.
 
 ## Command palette
 
@@ -142,6 +165,49 @@ Where words or shapes are also given:
 
 Where color is still the only signal **on screen** is listed under
 [Known gaps](#known-gaps).
+
+## Charts in the window
+
+An embedded chart can take keyboard focus. It is named after its title, or its
+kind and range. Its description is the chart's one-line summary.
+
+- Choose *Insert, Next chart*, or run "Next chart" from the command palette.
+  It scrolls to the chart and says its name and number, such as "chart 1 of 2".
+- `Enter` or `F2` opens the chart data.
+- `Ctrl` with an arrow key moves the chart one cell.
+- `Tab`, `Shift+Tab` or `Escape` returns to the grid.
+
+Clicking a chart with the mouse also moves focus from the grid to the chart.
+
+The chart data window has a summary, a description and a table. Its buttons are
+**Copy description**, **Data to new sheet** and **Save CSV**. **Data to new
+sheet** can be undone in one step.
+
+The grapher and the business chart dialog have a **Chart data** button that
+opens the same window.
+
+## File notes
+
+When an Excel file loses or changes something on open or save, abax says how
+many notes there are and lists them. To read the list again, choose *File, File
+notes*, or run "File notes..." from the command palette. See
+[File formats](file-formats.md#notes-about-what-is-lost).
+
+## Project views
+
+These work from the keyboard:
+
+- **Kanban:** the arrow keys move focus from card to card.
+- **Card:** `Tab` reaches the cards.
+- **Calendar:** the arrow keys move from day to day.
+- **Resources:** `Enter` on a workload cell speaks its tasks. A cell over
+  capacity says "over capacity".
+
+`Enter` on a Kanban card, a card or a calendar day does not open anything in the
+project panel yet. Read and edit tasks in the project's sheet.
+
+The **Gantt**, **Timeline** and **Roadmap** charts are visual only. Their
+descriptions say so.
 
 ## Charts in words
 
@@ -207,9 +273,9 @@ Automated tests run Qt without a screen (the `offscreen` platform). They check:
 - contrast of the High contrast theme, and that focus can be seen in it.
 
 A **naming audit** (`tests/test_gui_radio_accessibility.py`) builds the dialogs
-and panels and fails when a control has no name that Qt would report. Files not
-finished yet are listed in `tests/a11y_pending.txt`, and their gaps are
-expected failures.
+and panels and fails when a control has no name that Qt would report. A file
+not finished yet would be listed in `tests/a11y_pending.txt`. The list is
+empty.
 
 What these tests cannot show:
 
@@ -224,35 +290,26 @@ PyQt6 window.
 
 ## Known gaps
 
-### Controls not all named yet
+### Screens and drawings you cannot read
 
-At the time of writing, `tests/a11y_pending.txt` lists files in these places:
-
-- Embedded charts on the sheet.
-- The Python console and the terminal. The terminals are not built by any
-  test.
-- Dialogs: borders, budget, business chart, chart and graph, clipboard,
-  convert, DataFrame, dependency trace, describe, equation, file manager,
-  filter, hex viewer, macro manager, name manager, pivot fields, project
-  scenarios, profile, sort, SQL, statistics, undo history, and what-if.
-- Project views: calendar, cards, dashboard, Gantt, OKRs, resources, roadmap,
-  timeline, and the panel that holds them.
-
-That file is the current list.
-
-### Drawings you cannot read in the window
-
-- **Embedded charts** on the sheet have no name, description or keyboard
-  access. Use `abax chart` on the saved file.
-- The **Gantt** and **Timeline** views are pictures. They take focus but have
-  no description of the tasks and no keys to read them.
+- The **painted terminal** screen is not read aloud.
+- The **Gantt** and **Timeline** views are pictures. The keyboard cannot read or
+  change their tasks yet.
 - The **Roadmap** view is a picture too. Its arrow keys only scroll.
+
+### Keyboard
+
+- In the **file manager**, a folder or a Find result opens only by
+  double-click. To change folders from the keyboard, type the path in the
+  pane's address field.
+- In the **project panel**, `Enter` on a card or a calendar day opens nothing
+  yet.
 
 ### Color only
 
-- **Resource workload** cells show hours as numbers, but whether a person is
-  near or over capacity is shown only by the cell color.
-- **Gantt** critical tasks on screen differ only by color.
+- **Resource workload** cells that are near capacity, but not over it, differ
+  only by color.
+- **Gantt** and **Roadmap** critical tasks on screen differ only by color.
 - **Conditional fills** are color only for a reader who looks at the screen.
   The words are in the cell's description.
 - **Waterfall charts** drawn with matplotlib use green and red. Choose the
@@ -260,10 +317,8 @@ That file is the current list.
 
 ### Speech
 
-- Some messages from dialogs and embedded charts are shown but not spoken.
-- The list of file notes (what an Excel file lost on load or save) cannot be
-  reopened from a menu or the palette.
-- Many status messages are longer than a 40-cell Braille line.
+- Not every dialog message starts with `Error:`.
+- Some status messages are longer than a 40-cell Braille line.
 
 ### Calculator keys
 

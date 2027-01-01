@@ -63,7 +63,7 @@ command is a template with placeholders filled from the current context:
 | `{name}` / `{stem}` / `{ext}` | its base name / stem / extension |
 | `{sel}` | every selected path, space-joined and quoted |
 
-Click **+ Add…** to define your own (label + command); it's saved in your settings
+Choose **Add button...** to define your own (label + command); it's saved in your settings
 (`fm_buttons`) and appears every session. Command output shows in a non-modal pane
 at the bottom. A command can be a shell one-liner or, naturally, `python -c …`.
 

@@ -52,8 +52,8 @@ If Qt isn't installed, `abax gui` prints an install hint
 
 From top to bottom:
 
-- **Menu bar** — File, Edit, View, Insert, Format, Data, Sheet, Tools, Radio,
-  Help.
+- **Menu bar** — File, Edit, View, Insert, Format, Data, Sheet, Tools, Help.
+  Radio is a submenu of Tools.
 - **Toolbar** — icon shortcuts for the common actions (toggle with
   *View → Show toolbar*; the state is remembered in settings).
 - **Formula bar** — shows and edits the active cell's raw value or formula.
@@ -168,7 +168,13 @@ mode* or the command palette. The grid then stays in Insert mode.
 
 Click into the formula bar (or press `F6`, or `/` in Normal mode) to edit the
 active cell's contents. `Esc` puts the cell's own text back and returns to the
-grid. Only `Enter` saves: leaving with `F6` or `Tab` does not. Type a literal value or a formula beginning with `=`, then press
+grid.
+
+Only `Enter` saves. If you leave with `F6` or `Tab`, abax says "Formula kept,
+not entered". The text stays in the bar, but it is lost if you move to another
+cell.
+
+Type a literal value or a formula beginning with `=`, then press
 `Enter` to commit. As in Excel, **Enter in the formula bar commits and advances
 the selection one row down** — even if you didn't change the value — so you can
 key down a column quickly.
@@ -288,8 +294,8 @@ right-click menu:
 | Italic | `Ctrl+I` |
 | Underline | `Ctrl+U` |
 | Align left / center / right | *Format → Align* |
-| Text colour | *Format → Text colour…* |
-| Fill colour | *Format → Fill colour…* |
+| Text color | *Format → Text color…* |
+| Fill color | *Format → Fill color…* |
 | Borders | *Format → Borders…* |
 | Merge cells | *Format → Merge cells* |
 | Unmerge cells | *Format → Unmerge cells* |
@@ -356,13 +362,24 @@ snaps to the cell under its top-left corner. Hovering shows a small square
 **resize handle** in the bottom-right corner; drag it (diagonal-resize cursor)
 to change the pixel size, down to a floor of 80×60. Each finished drag is a
 single undo step, marks the workbook modified, and the new anchor and size are
-saved in the file. Clicking or dragging a chart never touches the cell
-selection beneath it — the grid only sees mouse presses that land outside
-every chart.
+saved in the file. Clicking or dragging a chart never changes the cell
+selection beneath it. It does move keyboard focus to the chart.
 
-**Edit / delete.** Right-click a chart: **Edit chart…** reopens the dialog
-against that chart; **Delete chart** removes it. Each is a single undo step,
-so `Ctrl+Z` restores exactly what was there.
+**Keyboard.** *Insert → Next chart* (also in the command palette) goes to the
+next chart on the sheet. Then:
+
+- `Enter` or `F2` opens the chart data.
+- `Ctrl` with an arrow key moves the chart one cell.
+- `Tab`, `Shift+Tab` or `Escape` returns to the grid.
+
+**Chart data.** The window shows a summary, a description and a table of
+values. **Data to new sheet** puts the table on a new sheet. **Save CSV** saves
+it to a file. See [Accessibility](accessibility.md#charts-in-the-window).
+
+**Edit / delete.** Right-click a chart: **Chart data** opens the data, **Edit
+chart…** reopens the dialog against that chart, and **Delete chart** removes
+it. Editing and deleting are each a single undo step, so `Ctrl+Z` restores
+exactly what was there.
 
 **Rendering backend.** The `chart_backend` setting (*Preferences → Appearance →
 Embedded charts*, or `settings.json` — see
@@ -484,11 +501,12 @@ environment restores the older blanket-recompute, should you ever need it.)
 
 *Data → Recalculate* (`F9`) forces a full pass over the workbook — handy after
 loading data or to re-roll volatiles — and `Shift+F9` recomputes just the active
-sheet; the status bar confirms with `recalculated`.
+sheet; the status bar confirms with `recalculated` or `recalculated sheet`.
 
 **Manual calculation.** *Data → Calculation: auto/manual* switches to manual
 mode: an edit then updates only the edited cell and **defers** every dependent
-recalculation until you press `F9` (the status bar shows `calculation: MANUAL`).
+recalculation until you press `F9` (the status bar shows `calculation: manual,
+F9 recalculates`).
 It's the escape hatch for very large or slow sheets; switching back to automatic
 immediately flushes the pending edits.
 
@@ -500,8 +518,9 @@ iteration instead. It's an opt-in switch in `settings.json`
 (`calc_iterative = true`) together with two limits, the maximum number of passes
 (`calc_max_iterations`, default 100) and the max-change convergence tolerance
 (`calc_max_change`, default 0.001). Once enabled, `F9` iterates until every cell
-settles within the tolerance or the pass cap is reached, and the status bar
-reports how many passes ran and whether it **converged** or hit the cap.
+settles within the tolerance or the pass cap is reached. The status bar says
+`recalculated, settled in` and the number of passes, or `Error: not settled
+after` and the number of passes.
 
 ## Undo / redo
 
@@ -514,7 +533,8 @@ reports how many passes ran and whether it **converged** or hit the cap.
 Edits, fills, pastes, sorts, styling, validation, name definitions, and
 calculator writes are all undoable, and edits coalesce sensibly (rapid typing
 into one cell collapses to one checkpoint). The **Undo history** dialog shows the
-timeline of checkpoints so you can jump back several steps at once. (Note:
+timeline of checkpoints so you can jump back several steps at once. Press
+`Enter` or `Space` on an entry, or click it, to jump there. (Note:
 deleting a sheet is *not* reversible with `Ctrl+Z`, and is confirmed before it
 happens.)
 
@@ -596,7 +616,7 @@ it. The menu offers:
 - **Insert / Delete** — rows above/below, columns left/right, delete
   row(s)/column(s).
 - **Clear contents**.
-- **Format** — Bold / Italic / Underline, text & fill colour, clear styles.
+- **Format** — Bold / Italic / Underline, text & fill color, clear styles.
 - **Number format** — the full General / Integer / Currency / Percent /
   Scientific / … list.
 - **Conditional format…**
@@ -757,7 +777,8 @@ The full menu bar, organised the standard desktop way (labels are exactly as in
 
 - **File** — New (`Ctrl+N`), Open (`Ctrl+O`), Import large CSV, Import from URL /
   web table / REST API / database, Save (`Ctrl+S`), Save As (`Ctrl+Shift+S`),
-  Export as HTML report, Print (`Ctrl+P`), Export PDF, Quit (`Ctrl+Q`).
+  Export as HTML report, Print (`Ctrl+P`), Export PDF, File notes, Quit
+  (`Ctrl+Q`).
 - **Edit** — Undo (`Ctrl+Z`), Redo (`Ctrl+Y`), Undo history (`Ctrl+Shift+Z`),
   Cut (`Ctrl+X`), Copy (`Ctrl+C`), Paste (`Ctrl+V`), Clear (Del), Fill Down
   (`Ctrl+D`), Fill Right (`Ctrl+R`), Fill series, Find / Replace (`Ctrl+F`), Go
@@ -771,13 +792,13 @@ The full menu bar, organised the standard desktop way (labels are exactly as in
   Toggle vim mode, Toggle OpenDyslexic font, Theme (submenu), Choose theme
   (`Ctrl+T`), Zoom in (`Ctrl+=`), Zoom out (`Ctrl+-`), Reset zoom (`Ctrl+0`).
 - **Insert** — Rows / columns (row above `Ctrl++`, row below, column left, column
-  right, append row/column, delete row(s) `Ctrl+-`, delete column(s)), Function
+  right, append row/column, Delete rows `Ctrl+-`, Delete columns), Function
   (Formula manager) (`Shift+F3`), Equation, Chart / graph, **Business chart** (waterfall / sunburst
   / treemap / sparkline — SVG with a live preview), **Embedded chart (on sheet)**
   (a floating chart anchored to a cell, saved with the workbook — see
-  [Embedded charts](#embedded-charts)), Export chart as SVG.
+  [Embedded charts](#embedded-charts)), Next chart, Export chart as SVG.
 - **Format** — Bold (`Ctrl+B`), Italic (`Ctrl+I`), Underline (`Ctrl+U`), Align
-  (left/center/right), Text colour, Fill colour, Clear cell styles, Copy / Paste
+  (left/center/right), Text color, Fill color, Clear cell styles, Copy / Paste
   format (the format painter), Borders, Merge cells, Unmerge cells, Number
   (preset list), Conditional format, Clear conditional formats.
 - **Data** — Sort, Sort ascending, Sort descending, Filter, Clear filter, Name
@@ -860,8 +881,12 @@ docs — this is the one-line "what it does" index.
 - **Equation editor** (*Insert → Equation*) — LaTeX in, live Unicode preview,
   MathML out.
 - **Graph** (*Insert → Chart / graph*) — an HP-48-flavored function grapher,
-  painted with QPainter (line/scatter/histogram, regression overlay); *Export
-  chart as SVG* writes the current selection to an SVG file.
+  painted with QPainter (line/scatter/histogram, regression overlay). The
+  **Box**, **Violin**, **Q-Q**, **ECDF** and **Heatmap** buttons save an SVG
+  file. **Chart data** gives the graph in words and numbers. The function field
+  accepts arithmetic only.
+- **Export chart as SVG** (*Insert*) — write the current selection to an SVG
+  file.
 - **Embedded chart** (*Insert → Embedded chart (on sheet)*) — create or edit a
   floating chart anchored to a cell of the sheet, re-rendered on every recalc
   and saved with the workbook (see [Embedded charts](#embedded-charts)).
@@ -891,7 +916,7 @@ docs — this is the one-line "what it does" index.
   constants, series/parallel RLC resonance, and impedance/phase/admittance.
   The time-constant and resonance graphs are keyboard-focusable, carry a
   screen-reader description that tracks the numbers, and sit beside the same
-  data as a table (*Data → new sheet* copies it to the grid).
+  data as a table (**Data to new sheet** copies it to the grid).
 - **Antenna pattern** — a QPainter polar plot of the analytic patterns, with a
   bearing cursor: `Left`/`Right` 5 degrees, `Up`/`Down` 1, `Home`, `End`, and
   `P` for the peak.
