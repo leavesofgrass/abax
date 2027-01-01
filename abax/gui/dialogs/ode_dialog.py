@@ -41,7 +41,10 @@ def _compile2(expr: str):
         ns["t"], ns["y"] = t, y
         return eval(code, glb, ns)  # noqa: S307 - checked_code let it through
 
-    f(0.0, 0.0)  # probe so a wrong call surfaces now
+    try:
+        f(0.0, 0.0)  # probe so a wrong call surfaces now
+    except ArithmeticError:
+        pass  # 1/y is undefined at the probe point, not a bad expression
     return f
 
 
@@ -97,6 +100,12 @@ class ODEDialog(QDialog):
                 ts, ys = ode_implicit.solve_stiff(field, (t0, t1), [y0], method=method, n=n)
             else:
                 ts, ys = ode.solve(field, (t0, t1), [y0], method=method, n=n)
+        except ZeroDivisionError:
+            QMessageBox.warning(self, "ODE", "Division by zero while solving.")
+            return
+        except OverflowError:
+            QMessageBox.warning(self, "ODE", "The numbers grow too large to compute.")
+            return
         except (ode.ODEError, ode_implicit.StiffODEError, ValueError) as exc:
             QMessageBox.warning(self, "ODE", str(exc))
             return

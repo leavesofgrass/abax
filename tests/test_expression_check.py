@@ -146,3 +146,32 @@ def test_a_solution_is_spoken(dialog):
     assert dialog.warned == []
     assert dialog.sheet.get_raw(1, 2) == "1"
     assert dialog.heard.words == ["101 points solved, at B2, rk4"]
+
+
+@pytest.mark.parametrize("expr", ["10^400", "exp(y)*exp(700)"])
+def test_a_value_too_large_is_refused_in_words(dialog, expr):
+    dialog._expr.setText(expr)
+    dialog._out.setText("B2")
+    dialog._apply()                                 # must not raise
+    assert dialog.warned == ["The numbers grow too large to compute."]
+    assert dialog.sheet.get_raw(1, 1) == ""
+    assert dialog.heard.words == []
+
+
+def test_a_division_by_zero_while_solving_is_refused_in_words(dialog):
+    dialog._expr.setText("1/(t - 1)")
+    dialog._t1.setText("2")
+    dialog._n.setText("2")                          # a step lands on t = 1
+    dialog._method.setCurrentText("euler")
+    dialog._out.setText("B2")
+    dialog._apply()
+    assert dialog.warned == ["Division by zero while solving."]
+    assert dialog.sheet.get_raw(1, 1) == ""
+
+
+def test_a_derivative_undefined_at_zero_can_still_be_solved(dialog):
+    dialog._expr.setText("1/y")                     # the probe at (0, 0) divides by zero
+    dialog._out.setText("B2")
+    dialog._apply()
+    assert dialog.warned == []
+    assert dialog.heard.words == ["101 points solved, at B2, rk4"]
