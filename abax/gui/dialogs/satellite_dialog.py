@@ -4,7 +4,7 @@ Paste a satellite's TLE (name line optional), set the observer (latitude,
 longitude, altitude) and the prediction window (start time in UTC, length in
 hours, minimum elevation), and Predict. Passes appear in a table — rise,
 culmination and set times with their azimuths and the maximum elevation — and
-"Passes -> new sheet" drops them into a fresh sheet.
+"Passes to new sheet" drops them into a fresh sheet.
 
 Orbit propagation is done by the optional ``sgp4`` package via
 :mod:`abax.engine.satellite`; when it is not installed the dialog stays usable
@@ -30,6 +30,7 @@ from .._qtcompat import (
     QTableWidgetItem,
     QVBoxLayout,
 )
+from ..announce import RESULT, announcer_for
 from ...engine import satellite
 
 # A recent-ish ISS element set, used to prefill the input so the dialog is
@@ -58,7 +59,7 @@ def _fmt_time(dt: datetime) -> str:
 
 
 def _fmt_deg(val: float) -> str:
-    return f"{val:.1f}°"
+    return f"{val:.1f} degrees"
 
 
 def _fmt_duration(seconds: float) -> str:
@@ -101,9 +102,9 @@ class SatelliteDialog(QDialog):
 
         obs_box = QGroupBox("Observer", self)
         obs_form = QFormLayout(obs_box)
-        self._lat = self._spin(-90.0, 90.0, 4, 40.7128, " °")
-        self._lon = self._spin(-180.0, 180.0, 4, -74.0060, " °")
-        self._alt = self._spin(-500.0, 100000.0, 1, 10.0, " m")
+        self._lat = self._spin(-90.0, 90.0, 4, 40.7128, " degrees")
+        self._lon = self._spin(-180.0, 180.0, 4, -74.0060, " degrees")
+        self._alt = self._spin(-500.0, 100000.0, 1, 10.0, " meters")
         obs_form.addRow("Latitude", self._lat)
         obs_form.addRow("Longitude", self._lon)
         obs_form.addRow("Altitude", self._alt)
@@ -114,8 +115,8 @@ class SatelliteDialog(QDialog):
         self._start = QLineEdit(self)
         self._start.setText(datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
         self._start.setToolTip("Start time in UTC (YYYY-MM-DD HH:MM:SS)")
-        self._hours = self._spin(0.1, 336.0, 1, 24.0, " h")
-        self._min_el = self._spin(0.0, 89.0, 1, 10.0, " °")
+        self._hours = self._spin(0.1, 336.0, 1, 24.0, " hours")
+        self._min_el = self._spin(0.0, 89.0, 1, 10.0, " degrees")
         win_form.addRow("Start (UTC)", self._start)
         win_form.addRow("Duration", self._hours)
         win_form.addRow("Min elevation", self._min_el)
@@ -127,7 +128,7 @@ class SatelliteDialog(QDialog):
         bar = QHBoxLayout()
         predict = QPushButton("Predict  (F5)", self)
         predict.clicked.connect(self.predict)
-        self._to_sheet = QPushButton("Passes -> new sheet", self)
+        self._to_sheet = QPushButton("Passes to new sheet", self)
         self._to_sheet.clicked.connect(self._passes_to_sheet)
         self._to_sheet.setEnabled(False)
         bar.addWidget(predict)
@@ -191,7 +192,10 @@ class SatelliteDialog(QDialog):
 
         self._populate_table()
         self._to_sheet.setEnabled(bool(self._passes))
-        self._status.setText(f"{len(self._passes)} pass(es) predicted")
+        count = len(self._passes)
+        announcer_for(self._win).say(
+            f"{count} pass{'es' if count != 1 else ''} predicted", RESULT,
+            source=self, show=self._status.setText)
 
     def _populate_table(self) -> None:
         self._table.setRowCount(len(self._passes))
@@ -239,7 +243,7 @@ class SatelliteDialog(QDialog):
         wb.active = len(wb.sheets) - 1
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        self._win._set_status(f"satellite passes -> sheet '{name}'")
+        self._win._set_status(f"Sheet added: {name}", RESULT)
         self.accept()
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)

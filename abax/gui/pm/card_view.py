@@ -22,7 +22,7 @@ from abax.gui._qtcompat import (
     pyqtSignal,
 )
 
-from .common import TaskViewModel, paint_task_card
+from .common import TaskViewModel, describe_task, paint_focus_ring, paint_task_card
 
 __all__ = ["CardView"]
 
@@ -74,7 +74,9 @@ class _CardItemWidget(QWidget):
         self._colors = colors
         w, h = self._card_dims()
         self.setFixedSize(w, h)
-        self.setAccessibleName(f"Card: {task.title}")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(f"{task.title}, task card")
+        self.setAccessibleDescription(describe_task(task, today))
 
     @property
     def task(self) -> Task:
@@ -106,6 +108,7 @@ class _CardItemWidget(QWidget):
             painter, card_rect, self._task,
             today=self._today, colors=self._colors,
         )
+        paint_focus_ring(painter, self)
         painter.end()
 
     def _paint_cover(self, painter: QPainter) -> None:
@@ -229,6 +232,7 @@ class CardView(QWidget):
         outer.addWidget(self._toolbar)
 
         self._scroll = QScrollArea()
+        self._scroll.setAccessibleName("Task cards")
         self._scroll.setWidgetResizable(True)
         self._scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff,

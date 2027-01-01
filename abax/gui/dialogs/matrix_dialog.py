@@ -15,12 +15,13 @@ from .._qtcompat import (
     QMessageBox,
     QPushButton,
 )
+from ..announce import RESULT
 from ...core.reference import parse_a1, parse_range, to_a1
 from ...core.science import eigen as E
 from ...core.science import matrix as M
 
 _OPS = ["Transpose", "Inverse", "Determinant", "Multiply (A-B)", "Solve (A-x=b)",
-        "Eigenvalues", "Cholesky (L)", "QR — Q", "QR — R", "Condition number"]
+        "Eigenvalues", "Cholesky (L)", "QR, Q factor", "QR, R factor", "Condition number"]
 
 
 class MatrixDialog(QDialog):
@@ -40,7 +41,7 @@ class MatrixDialog(QDialog):
         self._out = QLineEdit(to_a1(r1, max(0, c2 + 2)), self)
         form.addRow("Matrix A (range):", self._a)
         form.addRow("Operation:", self._op)
-        form.addRow("B / b (range):", self._b)
+        form.addRow("Matrix B or vector b (range):", self._b)
         form.addRow("Output top-left:", self._out)
         b = QPushButton("Apply", self)
         b.clicked.connect(self._apply)
@@ -74,7 +75,7 @@ class MatrixDialog(QDialog):
             elif op == "Inverse":
                 self._write(M.inverse(a), self._out.text())
             elif op == "Determinant":
-                self._win._set_status(f"det = {_fmt(M.determinant(a))}")
+                self._win._set_status(f"Determinant: {_fmt(M.determinant(a))}", RESULT)
                 self.accept()
                 return
             elif op.startswith("Multiply"):
@@ -87,12 +88,13 @@ class MatrixDialog(QDialog):
                 self._write([[v] for v in E.eigenvalues(a)], self._out.text())
             elif op == "Cholesky (L)":
                 self._write(E.cholesky(a), self._out.text())
-            elif op == "QR — Q":
+            elif op == "QR, Q factor":
                 self._write(E.qr(a)[0], self._out.text())
-            elif op == "QR — R":
+            elif op == "QR, R factor":
                 self._write(E.qr(a)[1], self._out.text())
             elif op == "Condition number":
-                self._win._set_status(f"cond = {_fmt(E.condition_number(a))}")
+                self._win._set_status(
+                    f"Condition number: {_fmt(E.condition_number(a))}", RESULT)
                 self.accept()
                 return
         except (M.MatrixError, E.EigenError, ValueError) as exc:
@@ -100,7 +102,7 @@ class MatrixDialog(QDialog):
             return
         self._win._doc.mark_dirty()
         self._win.refresh_table()
-        self._win._set_status(f"matrix: {op}")
+        self._win._set_status(f"{op} done at {self._out.text()}", RESULT)
         self.accept()
 
 

@@ -21,6 +21,7 @@ class UndoHistoryDialog(QDialog):
         self.setModal(False)
         layout = QVBoxLayout(self)
         self._list = QListWidget(self)
+        self._list.setAccessibleName("Undo history")
         self._list.itemClicked.connect(self._on_click)
         layout.addWidget(self._list)
         layout.addWidget(QLabel("Click an entry to jump there.", self))
@@ -35,12 +36,12 @@ class UndoHistoryDialog(QDialog):
             self._list.addItem("(nothing to undo yet)")
             self._actions.append(None)
         for i, lab in enumerate(undo_labels):       # oldest -> newest
-            self._list.addItem(f"↶  {lab or 'edit'}")
+            self._list.addItem(f"Undo: {lab or 'edit'}")
             self._actions.append(("undo", n - i))   # undo (n-i) times -> before this action
-        self._list.addItem("*  current state")
+        self._list.addItem("Current state")
         self._actions.append(None)
         for j, lab in enumerate(redo_labels):       # next-to-redo first
-            self._list.addItem(f"↷  {lab or 'edit'}")
+            self._list.addItem(f"Redo: {lab or 'edit'}")
             self._actions.append(("redo", j + 1))
         self._list.blockSignals(False)
 

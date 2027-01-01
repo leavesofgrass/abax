@@ -16,15 +16,23 @@ from abax.gui._qtcompat import (
     QFont,
     QPainter,
     QPen,
+    QProgressBar,
     QRect,
     QRectF,
     Qt,
+    QTableWidget,
+    QTableWidgetItem,
+    QWidget,
 )
 
 __all__ = [
     "TASK_MIME_TYPE",
     "TaskViewModel",
+    "describe_task",
+    "main_window_of",
+    "paint_focus_ring",
     "paint_task_card",
+    "set_progress_cell",
     "write_field",
 ]
 
@@ -112,8 +120,62 @@ def write_field(
 
 
 # ---------------------------------------------------------------------------
+# Words for the screen reader
+# ---------------------------------------------------------------------------
+
+def describe_task(task: Task, today: date | None = None) -> str:
+    """What a task card shows, in words, for its accessible description."""
+    parts = ["Milestone"] if task.milestone else []
+    parts.append(f"Status {task.status or 'not set'}")
+    if task.due:
+        late = today is not None and task.due < today
+        parts.append(f"Due {task.due.isoformat()}" + (", overdue" if late else ""))
+    if task.assignee:
+        parts.append(f"Assigned to {task.assignee}")
+    if task.priority:
+        parts.append(f"Priority {task.priority}")
+    if task.percent_done > 0:
+        parts.append(f"{task.percent_done:.0f} percent done")
+    return ". ".join(parts) + "."
+
+
+def main_window_of(widget: QWidget) -> QWidget | None:
+    """The main window a PM panel belongs to, even in a floating dock."""
+    parent = widget
+    while parent is not None and not hasattr(parent, "_settings"):
+        parent = parent.parentWidget()
+    return parent
+
+
+def set_progress_cell(
+    table: QTableWidget, row: int, col: int, percent: float, name: str,
+) -> None:
+    """Put a progress bar in a table cell, with its value in words.
+
+    The bar alone leaves the cell empty to a screen reader, so the item under
+    it carries the percentage.
+    """
+    item = QTableWidgetItem()
+    item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{int(percent)} percent")
+    table.setItem(row, col, item)
+    bar = QProgressBar()
+    bar.setRange(0, 100)
+    bar.setValue(int(percent))
+    bar.setAccessibleName(f"{name} progress")
+    table.setCellWidget(row, col, bar)
+
+
+# ---------------------------------------------------------------------------
 # Card painting
 # ---------------------------------------------------------------------------
+
+def paint_focus_ring(painter: QPainter, widget: QWidget) -> None:
+    """Outline a painted card that has the keyboard focus."""
+    if widget.hasFocus():
+        painter.setPen(QPen(QColor(0, 0, 0), 3))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(widget.rect().adjusted(2, 2, -3, -3))
+
 
 _CARD_PADDING = 6
 _PROGRESS_HEIGHT = 4

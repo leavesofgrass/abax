@@ -14,9 +14,11 @@ from .._qtcompat import (
     QFormLayout,
     QPushButton,
 )
+from ..announce import RESULT
 from ...core.reference import index_to_col
 
 _LEVELS = 3
+_ORDINALS = ("First", "Second", "Third")
 
 
 class SortDialog(QDialog):
@@ -44,6 +46,8 @@ class SortDialog(QDialog):
             direction = QComboBox(self)
             direction.addItem("Ascending", False)
             direction.addItem("Descending", True)
+            col.setAccessibleName(f"{_ORDINALS[level]} sort column")
+            direction.setAccessibleName(f"{_ORDINALS[level]} sort direction")
             self._cols.append(col)
             self._dirs.append(direction)
             label = "Sort by:" if level == 0 else "Then by:"
@@ -60,6 +64,7 @@ class SortDialog(QDialog):
             if c is not None and c >= 0:
                 keys.append((c, bool(direction.currentData())))
         if not keys:
+            self._win._set_status("Nothing sorted, no column chosen", RESULT)
             self.reject()
             return
         self._win.apply_sort(self._bounds, keys, self._header.isChecked())

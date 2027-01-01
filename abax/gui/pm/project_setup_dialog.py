@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from abax.core.pm.projects import Project
 from abax.core.pm.taskmodel import detect_columns
+from abax.core.reference import index_to_col
 from abax.gui._qtcompat import (
     QComboBox,
     QDialog,
@@ -22,6 +23,7 @@ from abax.gui._qtcompat import (
     Qt,
     QVBoxLayout,
 )
+from abax.gui.announce import ERROR, announcer_for
 
 if TYPE_CHECKING:
     from abax.gui._qtcompat import QWidget
@@ -153,23 +155,31 @@ class ProjectSetupDialog(QDialog):
         ]
         col_map = detect_columns(headers)
         if col_map:
-            lines = [f"  {field} -> column {fc + idx}" for field, idx in sorted(col_map.items())]
+            lines = [f"{field}: column {index_to_col(fc + idx)}"
+                     for field, idx in sorted(col_map.items())]
             self._preview_label.setText("\n".join(lines))
         else:
-            self._preview_label.setText("(no task columns recognised)")
+            self._preview_label.setText("(no task columns recognized)")
+
+    def _refuse(self, why: str) -> None:
+        """Say why OK did nothing; the dialog stays open."""
+        announcer_for(self.parentWidget()).say(f"Error: {why}", ERROR, source=self)
 
     def _on_accept(self) -> None:
         name = self._name_edit.text().strip()
         if not name:
             self._name_edit.setFocus()
+            self._refuse("project name is empty")
             return
         if not self._editing and self._wb.projects.has(name):
             self._name_edit.selectAll()
             self._name_edit.setFocus()
+            self._refuse(f"name already in use: {name}")
             return
 
         sheet = self._current_sheet()
         if sheet is None:
+            self._refuse("no sheet chosen")
             return
 
         tbl_name = self._table_combo.currentText()

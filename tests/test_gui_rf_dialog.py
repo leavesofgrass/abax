@@ -48,7 +48,7 @@ def test_rf_dialog_each_mode_computes(win):
     dlg._mode.setCurrentIndex(2)                     # Antenna dimensions
     rows = dict(dlg.compute_rows())
     dipole = next(v for k, v in rows.items() if "dipole" in k)
-    assert "m" in dipole and "ft" in dipole          # dual-unit output
+    assert "meters" in dipole and "feet" in dipole   # dual-unit output
 
     dlg._mode.setCurrentIndex(3)                     # Matching (L-network)
     rows = dict(dlg.compute_rows())

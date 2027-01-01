@@ -93,6 +93,11 @@ class ResourceView(QWidget):
         layout.addWidget(self._title_label)
 
         self._table = QTableWidget(self)
+        self._table.setAccessibleName("Resource workload table")
+        self._table.setAccessibleDescription(
+            "Hours of work per person and week. Each row is a person, each "
+            "column a week. Over capacity is shown by color only for now. "
+            "The tasks behind a cell appear on a mouse click only.")
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)

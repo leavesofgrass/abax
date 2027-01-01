@@ -40,7 +40,7 @@ class PasteSpecialDialog(QDialog):
         box_layout.addWidget(self._rb_values)
         layout.addWidget(box)
 
-        self._cb_transpose = QCheckBox("Transpose (rows ↔ columns)", self)
+        self._cb_transpose = QCheckBox("Transpose (swap rows and columns)", self)
         self._cb_skip_blanks = QCheckBox("Skip blanks", self)
         layout.addWidget(self._cb_transpose)
         layout.addWidget(self._cb_skip_blanks)

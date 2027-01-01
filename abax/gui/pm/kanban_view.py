@@ -23,7 +23,14 @@ from abax.gui._qtcompat import (
     pyqtSignal,
 )
 
-from .common import TASK_MIME_TYPE, TaskViewModel, paint_task_card, write_field
+from .common import (
+    TASK_MIME_TYPE,
+    TaskViewModel,
+    describe_task,
+    paint_focus_ring,
+    paint_task_card,
+    write_field,
+)
 
 __all__ = ["KanbanView"]
 
@@ -40,6 +47,7 @@ class _CardWidget(QWidget):
     """A single task card that supports painting, double-click, and drag."""
 
     doubleClicked = pyqtSignal(int)  # task.row
+    focused = pyqtSignal(object)  # this card
 
     def __init__(self, task: Task, *, today: date | None = None,
                  colors: dict[str, QColor] | None = None,
@@ -53,7 +61,9 @@ class _CardWidget(QWidget):
         self.setSizePolicy(
             QWidget().sizePolicy()  # type: ignore[arg-type]
         )
-        self.setAccessibleName(f"Task card: {task.title}")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAccessibleName(f"{task.title}, task card")
+        self.setAccessibleDescription(describe_task(task, today))
         self._drag_start = None
 
     @property
@@ -73,7 +83,12 @@ class _CardWidget(QWidget):
             today=self._today,
             colors=self._colors,
         )
+        paint_focus_ring(painter, self)
         painter.end()
+
+    def focusInEvent(self, event: Any) -> None:
+        super().focusInEvent(event)
+        self.focused.emit(self)
 
     def mouseDoubleClickEvent(self, event: Any) -> None:
         self.doubleClicked.emit(self._task.row)
@@ -108,7 +123,7 @@ class _ColumnWidget(QWidget):
         super().__init__(parent)
         self._status = status
         self.setAcceptDrops(True)
-        self.setAccessibleName(f"Kanban column: {status}")
+        self.setAccessibleName(f"{status} column")
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
@@ -122,6 +137,7 @@ class _ColumnWidget(QWidget):
         layout.addWidget(self._header)
 
         self._scroll = QScrollArea()
+        self._scroll.setAccessibleName(f"{status} cards")
         self._scroll.setWidgetResizable(True)
         self._scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff,
@@ -240,6 +256,7 @@ class KanbanView(QWidget):
                     task, today=self._today, colors=self._colors,
                 )
                 card.doubleClicked.connect(self.taskSelected.emit)
+                card.focused.connect(self._on_card_focused)
                 col.add_card(card)
             self._columns.append(col)
             self._layout.addWidget(col)
@@ -257,6 +274,12 @@ class KanbanView(QWidget):
                 return
 
     # -- Keyboard navigation --
+
+    def _on_card_focused(self, card: _CardWidget) -> None:
+        """Keep Enter on the card that Tab or the mouse moved to."""
+        for i, col in enumerate(self._columns):
+            if card in col.cards:
+                self._focused_col, self._focused_card = i, col.cards.index(card)
 
     def keyPressEvent(self, event: Any) -> None:
         key = event.key()

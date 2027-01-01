@@ -13,6 +13,16 @@ from abax.gui._qtcompat import (
     QWidget,
 )
 
+#: What the short tile titles stand for, for a screen reader.
+_EVM_WORDS = {
+    "PV": "Planned value",
+    "EV": "Earned value",
+    "AC": "Actual cost",
+    "SPI": "Schedule performance index",
+    "CPI": "Cost performance index",
+    "EAC": "Estimate at completion",
+}
+
 
 class _KpiTile(QWidget):
     """Small labelled-value tile (like dashboard KPI cards)."""
@@ -34,6 +44,8 @@ class _KpiTile(QWidget):
 
     def setValue(self, text: str) -> None:  # noqa: N802
         self._value.setText(text)
+        title = _EVM_WORDS.get(self._title.text(), self._title.text())
+        self._value.setAccessibleName(f"{title}: {'none' if text == '--' else text}")
 
 
 class FinanceView(QWidget):
@@ -100,7 +112,12 @@ class FinanceView(QWidget):
             bar = QProgressBar()
             bar.setRange(0, 100)
             bar.setValue(min(pct, 100))
-            bar.setFormat(f"{cost:,.0f} / {budget:,.0f}  ({pct}%)")
+            words = f"{cost:,.0f} of {budget:,.0f}, {pct} percent"
+            if pct > 100:
+                words += ", over budget"
+            bar.setFormat(words)
+            bar.setAccessibleName(f"{name} budget used")
+            bar.setAccessibleDescription(words)
 
             # Green if under budget, red if over
             colour = QColor(76, 175, 80) if pct <= 100 else QColor(244, 67, 54)
@@ -138,5 +155,5 @@ class FinanceView(QWidget):
         else:
             status = "ON budget"
         self._forecast.setText(
-            f"Forecast: EAC = {eac:,.2f}  —  project is {status}"
+            f"Forecast: {status}, estimate at completion {eac:,.2f}"
         )

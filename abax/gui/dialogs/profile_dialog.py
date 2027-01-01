@@ -22,7 +22,9 @@ from .._qtcompat import (
     QSvgWidget,
     QVBoxLayout,
 )
+from ..announce import ERROR, RESULT, announcer_for
 from ...core import profile
+from ...core.reference import to_a1
 
 
 class ProfileDialog(QDialog):
@@ -50,6 +52,7 @@ class ProfileDialog(QDialog):
         controls = QHBoxLayout()
         controls.addWidget(QLabel("Scope:"))
         self._scope = QComboBox(self)
+        self._scope.setAccessibleName("Scope")
         self._scope.addItem("All sheets", None)
         for sh in self._workbook.sheets:
             self._scope.addItem(sh.name, sh.name)
@@ -57,6 +60,7 @@ class ProfileDialog(QDialog):
 
         controls.addWidget(QLabel("Repeat:"))
         self._repeat = QSpinBox(self)
+        self._repeat.setAccessibleName("Repeat")
         self._repeat.setRange(1, 50)
         self._repeat.setValue(1)
         self._repeat.setToolTip("Average this many passes for a steadier estimate")
@@ -69,6 +73,7 @@ class ProfileDialog(QDialog):
         root.addLayout(controls)
 
         self._report = QPlainTextEdit(self)
+        self._report.setAccessibleName("Profile report")
         self._report.setReadOnly(True)
         self._report.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         _monospace(self._report)
@@ -79,6 +84,7 @@ class ProfileDialog(QDialog):
         graph_row = QHBoxLayout()
         graph_row.addWidget(QLabel("Dependency graph of active cell:"))
         self._direction = QComboBox(self)
+        self._direction.setAccessibleName("Graph direction")
         self._direction.addItem("Precedents (feeds in)", "precedents")
         self._direction.addItem("Dependents (feeds out)", "dependents")
         graph_row.addWidget(self._direction)
@@ -93,6 +99,10 @@ class ProfileDialog(QDialog):
         if QSvgWidget is not None:
             self._graph = QSvgWidget(self)
             self._graph.setMinimumHeight(180)
+            self._graph.setAccessibleName("Dependency graph")
+            self._graph.setAccessibleDescription(
+                "Visual only. For the same links in words, use Formula dependency "
+                "trace in the View menu.")
             root.addWidget(self._graph, 1)
         else:
             self._graph = None
@@ -107,12 +117,21 @@ class ProfileDialog(QDialog):
 
     # --- actions ----------------------------------------------------------
 
+    def _say(self, text: str, kind=RESULT) -> None:
+        announcer_for(self._win).say(text, kind, source=self)
+
     def _run(self) -> None:
         scope = self._scope.currentData()
         self._timings = profile.profile_recalc(
             self._workbook, sheet=scope, repeat=self._repeat.value()
         )
         self._report.setPlainText(profile.format_report(self._timings, limit=200))
+        count = len(self._timings)
+        if count:
+            self._say(f"{count} cell{'s' if count != 1 else ''} timed, "
+                      f"slowest {self._timings[0].ref}")
+        else:
+            self._say("No formula cells to profile")
 
     def _draw_graph(self) -> None:
         """Render the active cell's dependency DAG as SVG (optionally saving it)."""
@@ -123,6 +142,9 @@ class ProfileDialog(QDialog):
         )
         if self._graph is not None:
             self._graph.load(bytearray(svg, "utf-8"))
+            self._say(f"Graph drawn for {to_a1(row, col)}")
+        elif not self._save_svg.isChecked():
+            self._say("Error: graph not drawn, Qt SVG module missing", ERROR)
         if self._save_svg.isChecked():
             self._save(svg)
 
@@ -135,6 +157,7 @@ class ProfileDialog(QDialog):
         if path:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(svg)
+            self._say(f"Graph saved: {path}")
 
 
 def _monospace(widget) -> None:

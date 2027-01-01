@@ -15,15 +15,16 @@ from .._qtcompat import (
     QMessageBox,
     QPushButton,
 )
+from ..announce import RESULT
 from ...core.reference import parse_a1, parse_range, to_a1
 from ...core.science import cluster as CL
 from ...core.science import ml as ML
 
 _OPS = [
-    "PCA (param = #components)",
-    "K-means (param = k)",
-    "Suggest #clusters (param = max k)",
-    "GMM cluster (param = #components)",
+    "PCA (parameter = number of components)",
+    "K-means (parameter = k)",
+    "Suggest cluster count (parameter = max k)",
+    "GMM cluster (parameter = number of components)",
     "Linear regression (last col = y)",
     "Standardize (z-score)",
     "Decision tree classify (last col = y)",
@@ -50,7 +51,7 @@ class MLDialog(QDialog):
         self._out = QLineEdit(to_a1(r1, max(0, c2 + 2)), self)
         form.addRow("Data (range):", self._in)
         form.addRow("Operation:", self._op)
-        form.addRow("Param:", self._param)
+        form.addRow("Parameter:", self._param)
         form.addRow("Output top-left:", self._out)
         btn = QPushButton("Run", self)
         btn.clicked.connect(self._apply)
@@ -90,7 +91,7 @@ class MLDialog(QDialog):
         xs = [row[:-1] for row in X]
         ys = self._read_labels()
         if not xs or not xs[0]:
-            raise ValueError("need ≥1 feature column plus a label column")
+            raise ValueError("need at least 1 feature column plus a label column")
         if op.startswith("Decision tree"):
             model = trees.DecisionTreeClassifier(seed=0)
         elif op.startswith("Random forest"):
@@ -101,7 +102,8 @@ class MLDialog(QDialog):
         preds = model.predict(xs)
         acc = accuracy(ys, preds)
         self._write([[str(p)] for p in preds], self._out.text())
-        self._win._set_status(f"{op.split('(')[0].strip()}: train accuracy={acc:.3f}")
+        self._win._set_status(
+            f"{op.split('(')[0].strip()}, training accuracy {acc:.3f}", RESULT)
 
     def _suggest_k(self, X) -> None:
         """Suggest a cluster count from k-means elbow/silhouette (+ GMM BIC/AIC).
@@ -141,10 +143,10 @@ class MLDialog(QDialog):
             rows.append(row)
         self._write(rows, self._out.text())
 
-        msg = f"suggested k={best_k} (max silhouette)"
+        msg = f"Suggested cluster count: {best_k}, by silhouette"
         if gmm_res is not None:
-            msg += f"; GMM BIC prefers k={gmm_res['best_bic']}"
-        self._win._set_status(msg)
+            msg += f"; {gmm_res['best_bic']} by GMM BIC"
+        self._win._set_status(msg, RESULT)
         self._win._doc.mark_dirty()
         self._win.refresh_table()
         self.accept()
@@ -152,7 +154,7 @@ class MLDialog(QDialog):
     def _apply(self) -> None:
         X = self._read_matrix(self._in.text())
         if len(X) < 2 or not X[0]:
-            QMessageBox.warning(self, "ML", "Select a numeric data matrix (≥2 rows).")
+            QMessageBox.warning(self, "ML", "Select a numeric data matrix (at least 2 rows).")
             return
         op = self._op.currentText()
         try:
@@ -162,13 +164,13 @@ class MLDialog(QDialog):
                 self._write(transformed, self._out.text())
                 self._win._set_status(
                     "PCA explained variance: "
-                    + ", ".join(f"{x:.3f}" for x in ratio[:n]))
+                    + ", ".join(f"{x:.3f}" for x in ratio[:n]), RESULT)
             elif op.startswith("K-means"):
                 k = int(float(self._param.text()))
                 labels, centroids, inertia = CL.kmeans(X, k, seed=0)
                 self._write([[lab] for lab in labels], self._out.text())
                 self._win._set_status(
-                    f"k-means: k={k}, inertia={inertia:.4g} (labels written)")
+                    f"{k} clusters by k-means, inertia {inertia:.4g}, labels written", RESULT)
             elif op.startswith("Suggest"):
                 self._suggest_k(X)
                 return
@@ -179,7 +181,7 @@ class MLDialog(QDialog):
                 gm = GaussianMixture(k, seed=0).fit(X)
                 self._write([[lab] for lab in gm.predict(X)], self._out.text())
                 self._win._set_status(
-                    f"GMM: {k} comps, BIC={gm.bic(X):.1f} (labels written)")
+                    f"{k} clusters by GMM, BIC {gm.bic(X):.1f}, labels written", RESULT)
             elif op.startswith("Linear"):
                 ys = [row[-1] for row in X]
                 xs = [row[:-1] for row in X]
@@ -190,11 +192,11 @@ class MLDialog(QDialog):
                     [["intercept", intercept]]
                     + [[f"b{i+1}", c] for i, c in enumerate(coeffs)]
                     + [["R^2", r2]], self._out.text())
-                self._win._set_status(f"linear regression: R²={r2:.4f}")
+                self._win._set_status(f"Linear regression, R squared {r2:.4f}", RESULT)
             elif op.startswith("Standardize"):
                 Xs, _means, _stds = ML.standardize(X)
                 self._write(Xs, self._out.text())
-                self._win._set_status("standardized (z-score)")
+                self._win._set_status(f"Standardized {len(Xs)} rows (z-score)", RESULT)
             elif "classify" in op:
                 self._classify(op, X)
         except (ML.MLError, CL.ClusterError, ValueError, ZeroDivisionError) as exc:

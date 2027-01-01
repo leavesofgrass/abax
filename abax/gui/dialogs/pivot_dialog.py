@@ -17,6 +17,7 @@ from .._qtcompat import (
     QPushButton,
     QVBoxLayout,
 )
+from ..announce import RESULT
 from ...core import pivot as P
 from ...core.reference import parse_a1, parse_range, to_a1
 
@@ -144,5 +145,5 @@ class PivotDialog(QDialog):
         self._win._doc.mark_dirty()
         self._win.refresh_table()
         self._win._set_status(
-            f"{mode}: {len(out) - 1} rows written at {self._out.text()}")
+            f"{len(out) - 1} rows written at {self._out.text()}, {mode}", RESULT)
         self.accept()
