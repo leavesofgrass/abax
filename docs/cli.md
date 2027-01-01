@@ -62,7 +62,8 @@ abax optional dependencies: 20 ok, 4 missing (Python 3.13)
   log:    C:\Users\you\AppData\Local\abax\Logs
 ```
 
-(The exact list and paths depend on your platform and what is installed.) See [configuration.md](configuration.md) for what each directory holds.
+This is an example. The counts, list and paths depend on your platform and what
+is installed. See [configuration.md](configuration.md) for what each directory holds.
 
 ### `--macros PATH`
 
@@ -449,6 +450,8 @@ The first line is the summary. It names what is a problem, or says there is
 none. The report also says whether every function pack loaded, and why one did
 not. `--json` prints the summary and every item as JSON. The exit code is `1`
 when there is any problem.
+
+A shortened example. Your versions, counts and paths will differ.
 
 ```console
 $ abax doctor

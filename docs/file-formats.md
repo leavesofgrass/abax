@@ -265,8 +265,9 @@ imports styled):
 ### Notes about what is lost
 
 When a load or a save loses or changes something, abax says so. The window
-lists the notes, and `abax convert` prints each as a `Warning:` line. A note
-says what happened and where, for example:
+lists the notes, and `abax convert` prints each as a `Warning:` line. In the
+window, *File → File notes* (also in the command palette) opens the list again.
+A note says what happened and where, for example:
 
 ```
 1 comment was not loaded, at Sheet1!B2
@@ -282,7 +283,10 @@ On load, the notes cover:
 - text cells that load as a formula, a number or true/false;
 - hidden sheets, rows and columns (shown) and grouped ones (ungrouped);
 - Excel tables and pivot tables (plain cells);
-- filters, sheet locks, print settings and defined names;
+- filters, sheet locks, the workbook lock and defined names;
+- print settings, including headers, footers, landscape pages and page breaks;
+- sheet tab colors;
+- formulas that use newer Excel functions, which may not work;
 - links to other workbooks, chart sheets, unsupported charts, pictures, drawn
   shapes, sparklines and macro projects.
 
@@ -291,6 +295,8 @@ On save, the notes cover:
 - sheet names longer than 31 characters, which are cut (formulas still use the
   old name);
 - text cut to 32767 characters;
+- infinity and not-a-number (`inf`, `nan`), which Excel has no number for, so
+  they are saved as text;
 - number formats, conditional formats and charts that cannot be written, and
   axis names on the charts that are;
 - comments, validation rules, defined names, tables, projects and data

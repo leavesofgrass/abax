@@ -326,7 +326,7 @@ It reports:
 The log-log graph of density against distance marks both limits, both
 compliance distances and your distance. Its written summary is also its
 screen-reader description, updated with every change. The same numbers are in
-the data table, and *Data → new sheet* copies them into a worksheet.
+the data table, and **Data to new sheet** copies them into a worksheet.
 
 ## Link budget & propagation
 
@@ -494,7 +494,7 @@ Paste a TLE (the name line is optional and a sample ISS element set is prefilled
 set the observer and the window (start time in UTC, length in hours, minimum
 elevation), and **Predict** (or press F5). Passes appear in a table — rise,
 culmination and set with their azimuths, the maximum elevation, and the duration
-— and *Passes → new sheet* drops them into a fresh sheet. When `sgp4` is not
+— and **Passes to new sheet** drops them into a fresh sheet. When `sgp4` is not
 installed the dialog stays usable but Predict reports the "install sgp4" message
 instead of computing.
 
@@ -538,7 +538,7 @@ math tools stay under *Tools → Scientific*):
   - a written summary, which is also the chart's screen-reader description and
     updates whenever the values change;
   - a data table;
-  - a *Data → new sheet* button that copies the table into a worksheet.
+  - a **Data to new sheet** button that copies the table into a worksheet.
 
   The graph itself takes keyboard focus.
 - **Antenna pattern** — a polar plot of the analytic dipole / array patterns with
@@ -554,7 +554,8 @@ math tools stay under *Tools → Scientific*):
   passes*); needs the optional `sgp4` package.
 - **RF reference** — a filterable view of the US amateur band plan (with width and
   mid-band wavelength) and the 50 EIA CTCSS tones; double-click (or *Send to cell*)
-  writes a value into the grid, and *Bands → new sheet* drops the band plan in.
+  writes a value into the grid, and **Bands to new sheet** drops the band plan
+  in.
 - **I/Q → SVG** — reads a two-column (I, Q) selection and exports the constellation
   as an SVG, reporting power in dBFS.
 - **Solve NEC deck (PyNEC)** — see below.
@@ -574,8 +575,8 @@ The graphs also:
 - label reference lines and points with text, never color alone;
 - take their colors from the active theme, so the high-contrast themes apply.
 
-The circuit and exposure graphs also show their data as a table, with *Data →
-new sheet*.
+The circuit and exposure graphs also show their data as a table, with a **Data
+to new sheet** button.
 
 The pictures can be explored with the keyboard. Each move is spoken, and a held
 key speaks once, when it stops.

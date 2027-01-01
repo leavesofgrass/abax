@@ -43,6 +43,9 @@ A task is a row in your sheet, described by these fields:
 | `id` | str | ID, Key, TaskID, UID |
 | `milestone` | bool | *(auto-detected from task type)* |
 
+`percent_done` is a percentage from 0 to 100. Enter 50 for half done. The
+Gantt and Timeline views and the exported Gantt chart all read it this way.
+
 Header matching is **case-insensitive** and alias-aware — abax tries to map
 your existing headers automatically. You can use headers from MS Project, Jira
 CSV exports, or your own naming and they will usually just work. The column
@@ -64,6 +67,12 @@ like a manual cell edit.
 ---
 
 ## The ten views
+
+The Gantt, Timeline and Roadmap charts are visual only: the keyboard cannot
+read them yet. Read and edit those tasks in the project's sheet. See
+[Accessibility](accessibility.md#project-views) for what works from the
+keyboard. `Enter` on a card or a calendar day does not open anything in the
+project panel yet.
 
 ### Kanban
 
@@ -123,8 +132,9 @@ dependencies.
 ### Resources
 
 A **people x weeks workload heatmap**. Each cell shows how many hours an
-assignee has scheduled in that week. Cells turn red when someone is
-overallocated.
+assignee has scheduled in that week. A cell over capacity turns red and says
+"over capacity" to a screen reader and in its tooltip. Press `Enter` on a cell
+to hear its tasks.
 
 The underlying engine (`abax/core/pm/capacity.py`) also provides
 overallocation detection, skill matching, and a `suggest_reassignment` helper

@@ -344,9 +344,8 @@ Insert) — a live plot painted with QPainter
 ([`gui/dialogs/graph_dialog.py`](https://github.com/leavesofgrass/abax/blob/main/abax/gui/dialogs/graph_dialog.py), backed by
 [`core/graphing.py`](https://github.com/leavesofgrass/abax/blob/main/abax/core/graphing.py)). It can:
 
-- **Plot** a math expression of `x` over a range. The evaluator is sandboxed
-  (empty `__builtins__`, only safe math names in scope, `^`→`**`), so a stray
-  name errors instead of executing.
+- **Plot** a math expression of `x` over a range. It accepts
+  [arithmetic only](#expressions-accept-arithmetic-only).
 - **Plot selection** — the selected column as a series.
 - **Histogram** of a column; **Scatter** of two columns (a third colours the
   points); **Regression** scatter with the least-squares fit line.
@@ -357,6 +356,21 @@ Insert) — a live plot painted with QPainter
 In the curses TUI, `:plot <expr> [xmin xmax]` renders a **braille** plot
 (`graphing.braille_plot`) of an expression or the selected column right in the
 terminal.
+
+### Expressions accept arithmetic only
+
+The grapher, the numerical solver and the ODE solver check an expression before
+running it.
+
+- Allowed: numbers, the variables, `+ - * / // % ^`, brackets, and the math
+  functions and constants such as `sin`, `sqrt`, `log` and `pi`.
+- Refused, with the reason in words: anything else, including comparisons,
+  such as `(x>0)*x`.
+- A whole-number power past 4096 bits is too large to compute.
+- So is a `factorial`, `perm` or `comb` count past 10,000.
+- So is `round` with more than 308 digits.
+- A root of a negative number, such as `x^0.5` for negative `x`, is undefined
+  there. The graph leaves a gap.
 
 **2. Exportable SVG charts** — [`core/science/chartsvg.py`](https://github.com/leavesofgrass/abax/blob/main/abax/core/science/chartsvg.py)
 is a pure-stdlib generator of complete, self-contained `<svg>…</svg>` strings
