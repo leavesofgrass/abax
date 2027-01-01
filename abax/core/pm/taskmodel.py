@@ -22,6 +22,7 @@ __all__ = [
     "write_task",
     "STATUS_ORDER",
     "detect_columns",
+    "done_fraction",
 ]
 
 # ---------------------------------------------------------------------------
@@ -182,6 +183,15 @@ class Task:
     def __post_init__(self) -> None:
         if not self.id:
             self.id = f"T{self.row}"
+
+
+def done_fraction(task: Any) -> float:
+    """How much of a task's bar to fill, 0.0 to 1.0.
+
+    ``percent_done`` is a percentage, 0 to 100. Every view that draws a
+    progress bar goes through here, so none reads it as a fraction.
+    """
+    return max(0.0, min(1.0, float(task.percent_done) / 100.0))
 
 
 # ---------------------------------------------------------------------------

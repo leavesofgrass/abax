@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any
 
-from abax.core.pm.taskmodel import Task, write_task
+from abax.core.pm.taskmodel import Task, done_fraction, write_task
 from abax.gui._qtcompat import (
     QColor,
     QComboBox,
@@ -282,7 +282,7 @@ class _TimelineCanvas(QWidget):
         p.drawRoundedRect(r, 3, 3)
 
         if task.percent_done > 0:
-            pw = r.width() * min(task.percent_done, 1.0)
+            pw = r.width() * done_fraction(task)
             p.setBrush(_C_PROG)
             p.drawRoundedRect(QRectF(r.left(), r.top(), pw, r.height()), 3, 3)
 

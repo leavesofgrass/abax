@@ -14,6 +14,7 @@ import calendar
 from datetime import date, timedelta
 from xml.sax.saxutils import escape
 
+from .taskmodel import done_fraction
 from ..science.chartdesc import SUMMARY_CELLS, Description, Table
 from ..science.chartsvg import _PALETTE, _ink, finish_svg
 
@@ -99,7 +100,7 @@ def describe_gantt(tasks, *, critical: set[str] | None = None, today: date | Non
 
     rows = []
     for t in dated:
-        percent = round(max(0.0, min(1.0, t.percent_done)) * 100)
+        percent = round(done_fraction(t) * 100)
         facts = [f"{t.start} to {t.due}"]
         if t.id in crit:
             facts.append("critical")
@@ -351,7 +352,7 @@ def gantt_svg(
         )
 
         # Percent-done overlay.
-        pct = max(0.0, min(1.0, t.percent_done))
+        pct = done_fraction(t)
         if pct > 0:
             done_fill = _CRITICAL_DONE if is_crit else _BAR_DONE
             parts.append(

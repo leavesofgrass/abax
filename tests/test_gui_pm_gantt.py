@@ -38,7 +38,7 @@ def _sample_tasks() -> list[Task]:
         Task(
             row=0, title="Design", assignee="Alice",
             start=today, due=today + timedelta(days=5),
-            id="T1", percent_done=0.6,
+            id="T1", percent_done=60.0,
         ),
         Task(
             row=1, title="Implement", assignee="Bob",

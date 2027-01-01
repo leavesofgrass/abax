@@ -29,7 +29,7 @@ TREE = {"name": "root", "children": [
 TASKS = [
     Task(row=0, title="Design", id="T1", start=date(2025, 1, 1), due=date(2025, 1, 10)),
     Task(row=1, title="Build", id="T2", start=date(2025, 1, 8), due=date(2025, 1, 20),
-         depends=["T1"], percent_done=0.5),
+         depends=["T1"], percent_done=50.0),
     Task(row=2, title="Undated", id="T3"),
 ]
 ITEMS = [{"name": "Phase A", "start": date(2025, 2, 1), "end": date(2025, 2, 10), "lane": "Ann"},
