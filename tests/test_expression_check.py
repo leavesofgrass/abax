@@ -169,6 +169,37 @@ def test_a_division_by_zero_while_solving_is_refused_in_words(dialog):
     assert dialog.sheet.get_raw(1, 1) == ""
 
 
+def test_a_root_undefined_at_zero_can_still_be_solved(dialog):
+    dialog._expr.setText("(t - 1)^0.5")             # not a real number at the probe
+    dialog._t0.setText("2")
+    dialog._t1.setText("3")
+    dialog._out.setText("B2")
+    dialog._apply()
+    assert dialog.warned == []
+    assert dialog.heard.words == ["101 points solved, at B2, rk4"]
+
+
+def test_a_wrong_kind_of_value_while_solving_is_refused_in_words(dialog):
+    dialog._expr.setText("factorial(1/y)")          # passes the probe, then fails
+    dialog._out.setText("B2")
+    dialog._apply()                                 # must not raise
+    assert len(dialog.warned) == 1
+    assert dialog.warned[0].startswith("Bad expression: ")
+    assert dialog.sheet.get_raw(1, 1) == ""
+
+
+@pytest.mark.parametrize("method", ["euler", "rk4"])
+def test_a_solution_that_runs_to_infinity_is_not_written(dialog, method):
+    dialog._expr.setText("y*y")
+    dialog._t1.setText("50")
+    dialog._method.setCurrentText(method)
+    dialog._out.setText("B2")
+    dialog._apply()
+    assert dialog.warned == ["The numbers grow too large to compute."]
+    assert dialog.sheet.get_raw(1, 1) == ""
+    assert dialog.heard.words == []
+
+
 def test_a_derivative_undefined_at_zero_can_still_be_solved(dialog):
     dialog._expr.setText("1/y")                     # the probe at (0, 0) divides by zero
     dialog._out.setText("B2")

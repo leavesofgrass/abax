@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 
+from ._outcell import input_range, output_cell, refuses_in_words
 from .._qtcompat import (
     QComboBox,
     QDialog,
@@ -19,7 +20,7 @@ from .._qtcompat import (
     QPushButton,
 )
 from ..announce import RESULT
-from ...core.reference import parse_a1, parse_range, to_a1
+from ...core.reference import to_a1
 from ...core.science import fft as F
 from ...core.science import filters as FL
 from ...core.science import signal as S
@@ -72,7 +73,7 @@ class SignalDialog(QDialog):
         form.addRow(btn)
 
     def _read_series(self, rng: str) -> list[float]:
-        r1, c1, r2, c2 = parse_range(rng)
+        r1, c1, r2, c2 = input_range(rng)
         sheet = self._win._doc.workbook.sheet
         series: list[float] = []
         for r in range(r1, r2 + 1):
@@ -87,7 +88,7 @@ class SignalDialog(QDialog):
         is read as quadrature (I = first column, Q = second, row-aligned) and
         returns complex samples; a single column returns a real series. Returns
         ``(samples, is_iq)``."""
-        r1, c1, r2, c2 = parse_range(rng)
+        r1, c1, r2, c2 = input_range(rng)
         if c2 - c1 < 1:
             return self._read_series(rng), False
         sheet = self._win._doc.workbook.sheet
@@ -122,7 +123,11 @@ class SignalDialog(QDialog):
             QMessageBox.warning(self, "Signal", str(exc))
             return
         psd_db = [10.0 * math.log10(p) if p > 0 else -300.0 for p in psd]
-        self._write_cols([freqs, psd_db], self._out.text())
+        try:
+            self._write_cols([freqs, psd_db], self._out.text())
+        except ValueError as exc:
+            QMessageBox.warning(self, "Signal", str(exc))
+            return
         self._win._doc.mark_dirty()
         self._win.refresh_table()
         kind = "I/Q two-sided" if is_iq else "real one-sided"
@@ -131,7 +136,7 @@ class SignalDialog(QDialog):
         self.accept()
 
     def _write_cols(self, cols: list[list[float]], top_left: str) -> None:
-        r0, c0 = parse_a1(top_left)
+        r0, c0 = output_cell(top_left)
         sheet = self._win._doc.workbook.sheet
         for j, col in enumerate(cols):
             for i, v in enumerate(col):
@@ -179,6 +184,7 @@ class SignalDialog(QDialog):
             return S.rms(data)
         return None
 
+    @refuses_in_words("Signal")
     def _apply(self) -> None:
         if self._op.currentText().startswith("Welch PSD"):
             self._apply_welch()
@@ -200,7 +206,11 @@ class SignalDialog(QDialog):
             return
         if result is None:
             return
-        self._write_cols(result, self._out.text())
+        try:
+            self._write_cols(result, self._out.text())
+        except ValueError as exc:
+            QMessageBox.warning(self, "Signal", str(exc))
+            return
         self._win._doc.mark_dirty()
         self._win.refresh_table()
         self._win._set_status(

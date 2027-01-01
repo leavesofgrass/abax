@@ -73,6 +73,15 @@ class SolverDialog(QDialog):
                 result = N.integrate(f, a, b)
             else:
                 result = N.derivative(f, x0)
+        except ZeroDivisionError:
+            QMessageBox.warning(self, "Solver", "Division by zero while solving.")
+            return
+        except OverflowError:
+            QMessageBox.warning(self, "Solver", "The numbers grow too large to compute.")
+            return
+        except TypeError as exc:
+            QMessageBox.warning(self, "Solver", f"Bad expression: {exc}")
+            return
         except (N.NumericError, ValueError) as exc:
             QMessageBox.warning(self, "Solver", str(exc))
             return

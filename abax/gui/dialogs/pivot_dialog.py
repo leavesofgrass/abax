@@ -7,6 +7,7 @@ cross-tabulates two columns. The result block is written back into the sheet.
 
 from __future__ import annotations
 
+from ._outcell import input_range, output_cell, refuses_in_words
 from .._qtcompat import (
     QCheckBox,
     QComboBox,
@@ -19,7 +20,7 @@ from .._qtcompat import (
 )
 from ..announce import RESULT
 from ...core import pivot as P
-from ...core.reference import parse_a1, parse_range, to_a1
+from ...core.reference import to_a1
 
 _MODES = ["Group by", "Pivot table", "Cross-tab"]
 
@@ -82,7 +83,7 @@ class PivotDialog(QDialog):
         self._update_visibility()
 
     def _rows(self):
-        r1, c1, r2, c2 = parse_range(self._range.text())
+        r1, c1, r2, c2 = input_range(self._range.text())
         sheet = self._win._doc.workbook.sheet
         return [["" if sheet.get_value(r, c) is None else str(sheet.get_value(r, c))
                  for c in range(c1, c2 + 1)]
@@ -118,6 +119,7 @@ class PivotDialog(QDialog):
         if lbl is not None:
             lbl.setVisible(visible)
 
+    @refuses_in_words("Pivot")
     def _apply(self) -> None:
         mode = self._mode.currentText()
         try:
@@ -137,7 +139,11 @@ class PivotDialog(QDialog):
         except (P.PivotError, ValueError) as exc:
             QMessageBox.warning(self, "Pivot", str(exc))
             return
-        r0, c0 = parse_a1(self._out.text())
+        try:
+            r0, c0 = output_cell(self._out.text())
+        except ValueError as exc:
+            QMessageBox.warning(self, "Pivot", str(exc))
+            return
         sheet = self._win._doc.workbook.sheet
         for i, row in enumerate(out):
             for j, val in enumerate(row):

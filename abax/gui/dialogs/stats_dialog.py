@@ -11,6 +11,7 @@ regression always run; the rest report when their package isn't installed yet.
 
 from __future__ import annotations
 
+from ._outcell import input_range, output_cell, refuses_in_words
 from .._qtcompat import (
     QCheckBox,
     QComboBox,
@@ -25,7 +26,7 @@ from .._qtcompat import (
     QVBoxLayout,
 )
 from ..announce import RESULT
-from ...core.reference import index_to_col, parse_a1, parse_range, to_a1
+from ...core.reference import index_to_col, to_a1
 from ...engine import analysis as A
 
 
@@ -105,7 +106,7 @@ class StatsDialog(QDialog):
         self._results.setPlainText(f"{doc}{ready}")
 
     def _read_columns(self, rng: str):
-        r1, c1, r2, c2 = parse_range(rng)
+        r1, c1, r2, c2 = input_range(rng)
         sheet = self._win._doc.workbook.sheet
         raw = [[sheet.get_value(r, c) for r in range(r1, r2 + 1)]
                for c in range(c1, c2 + 1)]
@@ -142,6 +143,7 @@ class StatsDialog(QDialog):
             return A.survival_km(cols[0], [int(round(v)) for v in cols[1]])
         raise A.AnalysisError(f"unknown analysis {key!r}")
 
+    @refuses_in_words("Statistics")
     def _apply(self) -> None:
         key = self._op.currentData()
         if not A.requirements_met(key):
@@ -161,7 +163,11 @@ class StatsDialog(QDialog):
         except A.AnalysisError as exc:
             QMessageBox.warning(self, "Statistics", str(exc))
             return
-        self._write_table(result.table, self._out.text())
+        try:
+            self._write_table(result.table, self._out.text())
+        except ValueError as exc:
+            QMessageBox.warning(self, "Statistics", str(exc))
+            return
         self._results.setPlainText(
             f"{result.title}\n"
             + "\n".join(result.summary)
@@ -172,7 +178,7 @@ class StatsDialog(QDialog):
             f"{result.title}: {result.summary[0] if result.summary else 'done'}", RESULT)
 
     def _write_table(self, rows, top_left: str) -> None:
-        r0, c0 = parse_a1(top_left)
+        r0, c0 = output_cell(top_left)
         sheet = self._win._doc.workbook.sheet
         for i, row in enumerate(rows):
             for j, val in enumerate(row):

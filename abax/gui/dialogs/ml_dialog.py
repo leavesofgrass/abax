@@ -7,6 +7,7 @@ Reads a numeric range as a samples×features matrix, runs an operation from
 
 from __future__ import annotations
 
+from ._outcell import input_range, output_cell, refuses_in_words
 from .._qtcompat import (
     QComboBox,
     QDialog,
@@ -16,7 +17,7 @@ from .._qtcompat import (
     QPushButton,
 )
 from ..announce import RESULT
-from ...core.reference import parse_a1, parse_range, to_a1
+from ...core.reference import to_a1
 from ...core.science import cluster as CL
 from ...core.science import ml as ML
 
@@ -58,7 +59,7 @@ class MLDialog(QDialog):
         form.addRow(btn)
 
     def _read_matrix(self, rng: str) -> list[list[float]]:
-        r1, c1, r2, c2 = parse_range(rng)
+        r1, c1, r2, c2 = input_range(rng)
         sheet = self._win._doc.workbook.sheet
         rows: list[list[float]] = []
         for r in range(r1, r2 + 1):
@@ -70,7 +71,7 @@ class MLDialog(QDialog):
         return rows
 
     def _write(self, rows, top_left: str) -> None:
-        r0, c0 = parse_a1(top_left)
+        r0, c0 = output_cell(top_left)
         sheet = self._win._doc.workbook.sheet
         for i, row in enumerate(rows):
             cells = row if isinstance(row, (list, tuple)) else [row]
@@ -79,7 +80,7 @@ class MLDialog(QDialog):
 
     def _read_labels(self) -> list:
         """Read the LAST column of the range as raw values (supports string classes)."""
-        r1, _c1, r2, c2 = parse_range(self._in.text())
+        r1, _c1, r2, c2 = input_range(self._in.text())
         sheet = self._win._doc.workbook.sheet
         return [sheet.get_value(r, c2) if sheet.get_value(r, c2) is not None else ""
                 for r in range(r1, r2 + 1)]
@@ -151,6 +152,7 @@ class MLDialog(QDialog):
         self._win.refresh_table()
         self.accept()
 
+    @refuses_in_words("ML")
     def _apply(self) -> None:
         X = self._read_matrix(self._in.text())
         if len(X) < 2 or not X[0]:

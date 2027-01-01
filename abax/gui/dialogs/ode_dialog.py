@@ -10,6 +10,7 @@ console via ``ode.solve`` with a vector field.)
 from __future__ import annotations
 
 import logging
+import math
 
 from .._qtcompat import (
     QComboBox,
@@ -43,8 +44,8 @@ def _compile2(expr: str):
 
     try:
         f(0.0, 0.0)  # probe so a wrong call surfaces now
-    except ArithmeticError:
-        pass  # 1/y is undefined at the probe point, not a bad expression
+    except (ArithmeticError, ValueError):
+        pass  # 1/y or (t-1)^0.5 is undefined at the probe point, not a bad expression
     return f
 
 
@@ -106,8 +107,15 @@ class ODEDialog(QDialog):
         except OverflowError:
             QMessageBox.warning(self, "ODE", "The numbers grow too large to compute.")
             return
+        except TypeError as exc:
+            QMessageBox.warning(self, "ODE", f"Bad expression: {exc}")
+            return
         except (ode.ODEError, ode_implicit.StiffODEError, ValueError) as exc:
             QMessageBox.warning(self, "ODE", str(exc))
+            return
+        if not all(math.isfinite(t) and math.isfinite(yv[0]) for t, yv in zip(ts, ys)):
+            # Float arithmetic reaches inf or nan without raising.
+            QMessageBox.warning(self, "ODE", "The numbers grow too large to compute.")
             return
         sheet = self._win._doc.workbook.sheet
         for i, (t, yv) in enumerate(zip(ts, ys)):

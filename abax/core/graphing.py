@@ -71,6 +71,15 @@ def _counted(function: Callable[..., int]) -> Callable[..., int]:
 
 # Safe names exposed to a compiled expression, in addition to its variables.
 # checked_code refuses any other name before anything is evaluated.
+def _round(number, digits=None):
+    """``round`` with a bounded digit count: a huge one builds a huge power of ten."""
+    if digits is None:
+        return round(number)
+    if abs(digits) > 308:                   # past what a float can hold either way
+        raise OverflowError("number too large")
+    return round(number, digits)
+
+
 _SAFE_NAMES: dict[str, object] = {
     "sin": math.sin,
     "cos": math.cos,
@@ -95,7 +104,7 @@ _SAFE_NAMES: dict[str, object] = {
     "abs": abs,
     "min": min,
     "max": max,
-    "round": round,
+    "round": _round,
     # TI MATH/NUM/PRB-menu functions (so pasted tokens actually evaluate)
     "trunc": math.trunc,
     "iPart": math.trunc,

@@ -7,6 +7,7 @@ starting at a target cell (or reports a scalar in the status line).
 
 from __future__ import annotations
 
+from ._outcell import input_range, output_cell, refuses_in_words
 from .._qtcompat import (
     QComboBox,
     QDialog,
@@ -16,7 +17,7 @@ from .._qtcompat import (
     QPushButton,
 )
 from ..announce import RESULT
-from ...core.reference import parse_a1, parse_range, to_a1
+from ...core.reference import to_a1
 from ...core.science import eigen as E
 from ...core.science import matrix as M
 
@@ -48,7 +49,7 @@ class MatrixDialog(QDialog):
         form.addRow(b)
 
     def _read(self, rng: str):
-        r1, c1, r2, c2 = parse_range(rng)
+        r1, c1, r2, c2 = input_range(rng)
         sheet = self._win._doc.workbook.sheet
         mat = []
         for r in range(r1, r2 + 1):
@@ -60,12 +61,13 @@ class MatrixDialog(QDialog):
         return mat
 
     def _write(self, mat, top_left: str) -> None:
-        r0, c0 = parse_a1(top_left)
+        r0, c0 = output_cell(top_left)
         sheet = self._win._doc.workbook.sheet
         for i, row in enumerate(mat):
             for j, v in enumerate(row):
                 sheet.set_cell(r0 + i, c0 + j, _fmt(v))
 
+    @refuses_in_words("Matrix")
     def _apply(self) -> None:
         op = self._op.currentText()
         try:

@@ -47,6 +47,19 @@ def test_a_number_too_large_is_undefined_in_a_sample():
     assert all(y is None for _x, y in sample("2^5000", 0.0, 1.0, 5))
 
 
+def test_rounding_to_a_huge_digit_count_is_refused_not_a_hang():
+    with pytest.raises(OverflowError):
+        compile_expr("round(5, -10000000) + x")(0.0)
+    with pytest.raises(OverflowError):
+        compile_expr("round(x, 10^9)")(0.5)
+
+
+def test_ordinary_rounding_is_unchanged():
+    assert compile_expr("round(x)")(2.6) == 3
+    assert compile_expr("round(x, 2)")(2.345678) == round(2.345678, 2)
+    assert compile_expr("round(x, -1)")(1234.0) == 1230.0
+
+
 def test_the_bound_helper_cannot_be_typed():
     for name in graphing._SAFE_NAMES:
         if name.startswith("_"):
