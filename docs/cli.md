@@ -38,7 +38,7 @@ These are parsed before any command. `--version` and `--deps` are *fast paths*: 
 
 ```bash
 $ abax --version
-abax 0.1.20
+abax 0.1.21
 ```
 
 ### `--deps`
@@ -459,7 +459,7 @@ Summary: ok. No problems found.
 abax doctor: environment health report
 
 abax
-  version: 0.1.20
+  version: 0.1.21
   build: installed package
   location: /usr/lib/python3.13/site-packages/abax
 

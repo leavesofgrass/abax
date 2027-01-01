@@ -10,6 +10,8 @@ All notable changes to abax are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.21] — 2026-12-31
+
 ### Added
 
 - **Circuit fundamentals and radio-system formula functions** (59 new, in the
