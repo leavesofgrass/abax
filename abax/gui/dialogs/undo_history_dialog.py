@@ -1,14 +1,31 @@
 """Undo-history panel — a timeline of undoable/redoable actions.
 
 Lists past actions (oldest at top) -> a current-state marker -> future (redo)
-actions. Clicking a past action reverts to *before* it (undoing it and
-everything after); clicking a future action redoes up to and including it.
-Reads labels from :meth:`Document.undo_history`.
+actions. Enter, Space or a click on a past action reverts to *before* it
+(undoing it and everything after); on a future action it redoes up to and
+including it. Reads labels from :meth:`Document.undo_history`.
 """
 
 from __future__ import annotations
 
-from .._qtcompat import QDialog, QLabel, QListWidget, QVBoxLayout
+from .._qtcompat import QDialog, QLabel, QListWidget, Qt, QVBoxLayout
+
+_JUMP_KEYS = (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
+
+
+class _HistoryList(QListWidget):
+    """The list, with Enter and Space doing what a click does."""
+
+    def __init__(self, parent, on_jump) -> None:
+        super().__init__(parent)
+        self._on_jump = on_jump
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() in _JUMP_KEYS and self.currentItem() is not None:
+            self._on_jump(self.currentItem())
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class UndoHistoryDialog(QDialog):
@@ -20,11 +37,14 @@ class UndoHistoryDialog(QDialog):
         self.resize(260, 380)
         self.setModal(False)
         layout = QVBoxLayout(self)
-        self._list = QListWidget(self)
+        self._list = _HistoryList(self, self._on_click)
         self._list.setAccessibleName("Undo history")
+        self._list.setAccessibleDescription(
+            "Press Enter on an entry to jump there.")
         self._list.itemClicked.connect(self._on_click)
         layout.addWidget(self._list)
-        layout.addWidget(QLabel("Click an entry to jump there.", self))
+        self._hint = QLabel("Press Enter on an entry to jump there.", self)
+        layout.addWidget(self._hint)
 
     def refresh(self) -> None:
         self._list.blockSignals(True)

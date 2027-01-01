@@ -132,6 +132,14 @@ class _CardItemWidget(QWidget):
     def mouseDoubleClickEvent(self, event: Any) -> None:
         self.doubleClicked.emit(self._task.row)
 
+    def keyPressEvent(self, event: Any) -> None:
+        """Enter or Space opens the card, as a double click does."""
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            self.doubleClicked.emit(self._task.row)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
 
 def _initials(text: str) -> str:
     """Return up to two uppercase initials from *text*."""

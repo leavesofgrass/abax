@@ -121,7 +121,7 @@ def test_the_resource_view_is_named_as_a_table_not_a_picture(win):
     table = ResourceView(parent=win)._table
     assert table.accessibleName() == "Resource workload table"
     words = table.accessibleDescription()
-    assert "over capacity is shown by color only" in words.lower()
+    assert "a cell over capacity says so" in words.lower()
     assert "visual only" not in words.lower()
 
 

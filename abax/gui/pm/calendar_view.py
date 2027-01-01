@@ -196,6 +196,12 @@ class DayCell(QWidget):
 
         painter.end()
 
+    def focusInEvent(self, event: Any) -> None:  # noqa: N802
+        """Tell the calendar which day Tab or the mouse reached."""
+        super().focusInEvent(event)
+        if self._calendar_view is not None:
+            self._calendar_view._cell_focused(self)
+
     # -- Drag-and-drop (source) -----------------------------------------
 
     def mousePressEvent(self, event: Any) -> None:  # noqa: N802
@@ -498,6 +504,11 @@ class CalendarView(QWidget):
         return None
 
     # -- Keyboard navigation --------------------------------------------
+
+    def _cell_focused(self, cell: DayCell) -> None:
+        """Keep Enter and the arrows on the day that has focus."""
+        if cell in self._day_cells:
+            self._focused_cell_index = self._day_cells.index(cell)
 
     def keyPressEvent(self, event: Any) -> None:  # noqa: N802
         key = event.key()

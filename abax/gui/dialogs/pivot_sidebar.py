@@ -50,6 +50,8 @@ class _FieldArea(QListWidget):
         super().__init__()
         self.kind = kind
         self._on_changed = on_changed
+        self.on_focus = None            # called with this area when focus arrives
+        self.on_delete = None           # called with this area on Delete
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         if source:
             # The source list keeps its fields (copy out), never accepts drops.
@@ -63,6 +65,19 @@ class _FieldArea(QListWidget):
         super().dropEvent(event)
         if self._on_changed is not None:
             self._on_changed()
+
+    def focusInEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        super().focusInEvent(event)
+        if self.on_focus is not None:
+            self.on_focus(self)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        if (self.on_delete is not None
+                and event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace)):
+            self.on_delete(self)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class PivotSidebar(QDockWidget):
@@ -117,6 +132,9 @@ class PivotSidebar(QDockWidget):
             area = _FieldArea(kind, self._on_changed)
             area.itemSelectionChanged.connect(self._sync_agg_combo)
             area.setAccessibleName(f"{title} area")
+            area.setAccessibleDescription("Press Delete to remove a field.")
+            area.on_focus = self._remember_area
+            area.on_delete = self._remove_from
             self._areas[kind] = area
             lay.addWidget(area)
             outer.addWidget(box)
@@ -259,18 +277,29 @@ class PivotSidebar(QDockWidget):
         if it is not None:
             self.add_to(kind, it.text())
 
+    def _remember_area(self, area) -> None:
+        """The Remove button takes focus away, so keep the area that had it."""
+        self._last_area = area
+
     def _remove_selected(self) -> None:
-        for area in self._areas.values():
-            row = area.currentRow()
-            if row >= 0 and area.hasFocus():
-                area.takeItem(row)
-                self._on_changed()
+        # The area with focus, else the one last used, else Values.
+        focused = [a for a in self._areas.values() if a.hasFocus()]
+        for area in (*focused, getattr(self, "_last_area", None), self._areas["values"]):
+            if area is not None and area.currentRow() >= 0:
+                self._remove_from(area)
                 return
-        # No focused area: remove from Values by default if one is selected.
-        vals = self._areas["values"]
-        if vals.currentRow() >= 0:
-            vals.takeItem(vals.currentRow())
-            self._on_changed()
+
+    def _remove_from(self, area) -> None:
+        """Take the selected field out of *area* and say so."""
+        row = area.currentRow()
+        if row < 0:
+            return
+        field = self._field_of(area.item(row))
+        area.takeItem(row)
+        announcer_for(self._win).say(
+            f"{field} removed from {area.kind.capitalize()}", RESULT, source=self,
+            show=self._status.setText)
+        self._on_changed()
 
     def _field_of(self, item) -> str:
         return item.data(_FIELD_ROLE) or item.text()

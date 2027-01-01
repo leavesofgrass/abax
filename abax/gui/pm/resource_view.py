@@ -18,6 +18,8 @@ from abax.gui._qtcompat import (
     QWidget,
     pyqtSignal,
 )
+from abax.gui.announce import RESULT, announcer_for
+from abax.gui.pm.common import main_window_of
 
 if TYPE_CHECKING:
     from abax.gui.theming import Theme
@@ -96,13 +98,14 @@ class ResourceView(QWidget):
         self._table.setAccessibleName("Resource workload table")
         self._table.setAccessibleDescription(
             "Hours of work per person and week. Each row is a person, each "
-            "column a week. Over capacity is shown by color only for now. "
-            "The tasks behind a cell appear on a mouse click only.")
+            "column a week. A cell over capacity says so. "
+            "Press Enter on a cell to hear its tasks.")
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_context_menu)
         self._table.cellClicked.connect(self._on_cell_clicked)
+        self._table.cellActivated.connect(self._say_cell)
         layout.addWidget(self._table)
 
     # ------------------------------------------------------------------
@@ -201,6 +204,11 @@ class ResourceView(QWidget):
                 )
                 color = _load_ratio_color(ratio, theme)
                 item.setBackground(QBrush(color))
+                # The color alone says nothing to a screen reader or to a
+                # reader who cannot tell red from green.
+                words = f"{hours:g} hours" + (", over capacity" if ratio > 1.0 else "")
+                item.setData(Qt.ItemDataRole.AccessibleTextRole, words)
+                item.setToolTip(words)
                 # Store metadata for inspection
                 item.setData(Qt.ItemDataRole.UserRole, {
                     "assignee": assignee,
@@ -243,6 +251,28 @@ class ResourceView(QWidget):
             ),
             "\n".join(lines),
         )
+
+    def cell_words(self, row: int, col: int) -> str:
+        """The tasks behind one cell, in one line of words."""
+        if not (0 <= row < len(self._assignees) and 0 <= col < len(self._weeks)):
+            return ""
+        assignee, week = self._assignees[row], self._weeks[col]
+        tasks = _tasks_in_week(self._tasks, assignee, week)
+        if not tasks:
+            return f"{assignee}, {week}: no tasks"
+        items = []
+        for t in tasks:
+            name = getattr(t, "title", "") or getattr(t, "id", "task")
+            effort = getattr(t, "effort", None)
+            items.append(f"{name}, {effort:g} hours" if effort else str(name))
+        count = f"{len(tasks)} task{'' if len(tasks) == 1 else 's'}"
+        return f"{assignee}, {week}, {count}: {'; '.join(items)}"
+
+    def _say_cell(self, row: int, col: int) -> None:
+        """Enter on a cell: speak its tasks, which a tooltip cannot do."""
+        words = self.cell_words(row, col)
+        if words:
+            announcer_for(main_window_of(self)).say(words, RESULT, source=self)
 
     # ------------------------------------------------------------------
     # Right-click reassign

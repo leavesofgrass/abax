@@ -309,6 +309,8 @@ class KanbanView(QWidget):
             self._focused_card = max(
                 0, min(self._focused_card + card_delta, len(cards) - 1),
             )
+            # Focus follows the arrows, so a screen reader names the card.
+            cards[self._focused_card].setFocus()
         else:
             self._focused_card = 0
 
