@@ -53,7 +53,7 @@ All notable changes to abax are documented here. The format follows
   Fields accept engineering notation (`50u`, `40 pF`, `3.5 MHz`). Each graph
   is keyboard-focusable and comes with a written summary that is also the
   chart's screen-reader description. The description is re-announced when the
-  numbers change. The same data is shown as a table, and *Data → new sheet*
+  numbers change. The same data is shown as a table, and *Data to new sheet*
   copies it into a worksheet.
 - **RF exposure estimates** (47 CFR § 1.1310 and § 1.1307(b)(3)).
   - 13 formula functions, which bring the total to 714:
@@ -141,8 +141,26 @@ All notable changes to abax are documented here. The format follows
 - **Notes about a file.** When an `.xlsx` file is opened or saved, abax lists
   what is lost or changed. `abax convert` prints each note as a `Warning:`
   line.
+  - *File → File notes* and the command palette open the list again.
+  - The notes also cover headers, footers, landscape pages, page breaks, tab
+    colors, a workbook lock and newer Excel functions. `inf` and `nan` are
+    saved as text, with a note.
 - **`--json`** on `abax view`, `abax doctor`, `abax diff` and `abax chart`.
 - **`abax doctor` reports function packs** that did not load, and why.
+- **Spoken names for the rest of the window.** Every dialog and project view
+  names its controls, and results are spoken. The Gantt, Timeline and Roadmap
+  charts say that they are visual only.
+- **Charts on the sheet work from the keyboard.**
+  - *Insert → Next chart* and the command palette go to a chart.
+  - `Enter` or `F2` opens its data, as a summary, a description and a table.
+    The table can go to a new sheet or a CSV file.
+  - `Ctrl` with an arrow key moves the chart. `Tab`, `Shift+Tab` or `Escape`
+    returns to the grid.
+  - The grapher and the business chart dialog have a *Chart data* button.
+- **More keyboard reach.** `Enter` or `Space` jumps in the undo history. In the
+  pivot field pane, `Delete` removes a field. Kanban arrows move focus to the
+  card. `Enter` on a resource workload cell speaks its tasks. In the project
+  panel, `Enter` on a card or a calendar day opens nothing yet.
 
 ### Changed
 
@@ -170,14 +188,29 @@ All notable changes to abax are documented here. The format follows
 - **Command-line output is in words.** `doctor` puts its summary first, `diff`
   says "added", "removed" and "changed", errors are one `Error:` line, and
   tables have no rows of dashes.
-- **Output to a file or a pipe is UTF-8** on Windows.
+- **Window messages are in words.** An error in the main window reads `Error:`
+  and then the fact.
+- **Leaving the formula bar with `F6` or `Tab` says** "Formula kept, not
+  entered". The text is lost if you then move to another cell.
+- **A resource cell over capacity says so in words**, not only by color.
+- **The release workflow pins each action by commit hash** and attests where
+  each release file was built. It lists the contents of each bundle (an SBOM);
+  a failed list does not block a release. CI has a `mypy` job that reports and
+  never fails the run.
 - **A blank cell no longer shifts chart values.** Later values keep their own
   labels and places.
 - **A first row with a blank above numbers is read as data**, not as headings.
-- **Graph, solver and ODE expressions accept arithmetic only.** Anything else is
-  refused before it runs, with the reason in words.
 - **Some Excel conditional formats are left out, with a note.** This includes
   rules that compare with another cell.
+
+### Behavior changes
+
+- **Graph, solver and ODE expressions accept arithmetic only.** Anything else,
+  such as `(x>0)*x`, is refused before it runs, with the reason in words. A
+  whole-number power past 4096 bits, a `factorial`, `perm` or `comb` count past
+  10,000, and `round` with more than 308 digits are refused too.
+- **Output to a file or a pipe is UTF-8** on Windows.
+- **Clicking a chart moves focus off the grid.** Press `Escape` to go back.
 
 ### Fixed
 
@@ -195,6 +228,14 @@ All notable changes to abax are documented here. The format follows
   escape. It is now read-only, and the scratch folder stays writable.
 - **A workbook opened from `.xlsx` could not be saved from the window** or
   undone.
+- **A mistyped cell or range could close abax** in the matrix, signal,
+  statistics, ML and pivot dialogs. It is now refused in words.
+- **The numerical and ODE solvers** now report a division by zero or a runaway
+  value in words. The ODE solver no longer writes infinity into the sheet.
+- **A graph expression could close or hang abax**, for example a root of a
+  negative number or `9^9^9`.
+- **Percent done was read as a fraction** in the Gantt and Timeline views and
+  the exported Gantt chart. It is a percentage, 0 to 100.
 
 ## [0.1.20] — 2026-08-10
 
