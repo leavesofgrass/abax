@@ -17,8 +17,10 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-TRIES = 5          # of the final replace, when another program holds the file
+TRIES = 5          # of a read or the final replace, when another program holds the file
 WAIT = 0.1         # seconds between them
+
+NOT_UTF8 = "not UTF-8 text"    # the reason ``read`` gives for that kind of damage
 
 _BOM = "\ufeff"
 
@@ -53,18 +55,43 @@ class ReadResult:
     text: str = ""                 # as it is in the file, for ``edit``
 
 
+def _bytes(path) -> bytes:
+    """The file's bytes. Windows refuses for a moment while a file is replaced."""
+    for left in reversed(range(TRIES)):
+        try:
+            with open(path, "rb") as file:
+                return file.read()
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(WAIT)
+
+
+def _loads(text: str) -> dict:
+    """``text`` as values of its own; ``ValueError`` or ``RecursionError`` if it cannot be.
+
+    Some text reads but makes values nothing can use: a hexadecimal number too
+    long for Python to print, or tables too deep to walk. Printing and copying
+    them here finds that out before anything else meets them.
+    """
+    values = tomllib.loads(text)
+    repr(values)
+    return copy.deepcopy(values)
+
+
 def read(path) -> ReadResult:
     """Read a TOML file. Never raises."""
     try:
-        with open(path, encoding="utf-8", newline="") as file:
-            text = file.read()
+        text = _bytes(path).decode("utf-8")
     except (FileNotFoundError, NotADirectoryError):
         return ReadResult(status="missing")
-    except (OSError, ValueError) as exc:       # ValueError: it is not UTF-8
+    except UnicodeDecodeError:
+        return ReadResult(status="damaged", reason=NOT_UTF8)
+    except (OSError, ValueError) as exc:       # ValueError: no file can have this name
         return ReadResult(status="unreadable", reason=str(exc))
     try:
-        return ReadResult(values=tomllib.loads(text.removeprefix(_BOM)), text=text)
-    except (tomllib.TOMLDecodeError, RecursionError) as exc:
+        return ReadResult(values=_loads(text.removeprefix(_BOM)), text=text)
+    except (ValueError, RecursionError) as exc:
         # The line is only in the message: "... (at line 3, column 5)".
         place = re.search(r"\(at line (\d+), column", str(exc))
         return ReadResult(status="damaged", line=int(place[1]) if place else None,
@@ -306,8 +333,8 @@ def _same(one, two) -> bool:
 
 def _parse(text: str) -> dict:
     try:
-        return tomllib.loads(text)
-    except (tomllib.TOMLDecodeError, RecursionError) as exc:
+        return _loads(text)
+    except (ValueError, RecursionError) as exc:
         raise EditRefused("The file is not valid TOML.") from exc
 
 
@@ -320,7 +347,7 @@ def edit(text: str, changes: dict) -> str:
     """
     mark = _BOM if text.startswith(_BOM) else ""
     text = text.removeprefix(_BOM)
-    expected = copy.deepcopy(_parse(text))
+    expected = _parse(text)
     for (section, key), value in changes.items():
         table = expected
         if value is REMOVE:
@@ -348,7 +375,8 @@ def edit(text: str, changes: dict) -> str:
 
 def _replace_bytes(path, data: bytes, check=None) -> None:
     target = Path(os.path.realpath(path))      # a link stays a link
-    new = target.with_name(target.name + ".tmp")
+    # Named for this program, so that two writing at once never share a file.
+    new = target.with_name(f"{target.name}.{os.getpid()}.tmp")
     try:
         with open(new, "wb") as file:
             file.write(data)
@@ -396,11 +424,6 @@ def copies(path) -> "list[Path]":
     except OSError:
         return []
     return [item for _number, item in sorted(found)]
-
-
-def _bytes(path) -> bytes:
-    with open(path, "rb") as file:
-        return file.read()
 
 
 def keep_copy(path) -> "tuple[Path | None, str]":

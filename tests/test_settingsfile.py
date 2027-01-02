@@ -34,6 +34,13 @@ ODD = {
 }
 
 
+@pytest.fixture()
+def no_wait(monkeypatch):
+    waits = []
+    monkeypatch.setattr(settingsfile.time, "sleep", waits.append)
+    return waits
+
+
 # --- the shared cases --------------------------------------------------------
 
 
@@ -80,6 +87,59 @@ def test_a_file_that_cannot_be_opened(tmp_path, monkeypatch):
 
     monkeypatch.setattr(settingsfile, "open", refuse, raising=False)
     assert read(path).status == "unreadable"
+
+
+def test_a_busy_file_is_read_a_moment_later(tmp_path, monkeypatch, no_wait):
+    """Windows refuses a read while another program puts the new file in place."""
+    path, calls = tmp_path / "a.toml", []
+    path.write_bytes(b"a = 1\n")
+
+    def busy(times):
+        calls.clear()
+        no_wait.clear()
+
+        def refuse(*args, **kwargs):
+            calls.append(args)
+            if len(calls) <= times:
+                raise PermissionError("in use")
+            return open(*args, **kwargs)
+
+        monkeypatch.setattr(settingsfile, "open", refuse, raising=False)
+        return read(path).status, len(calls), list(no_wait)
+
+    assert busy(2) == ("ok", 3, [0.1, 0.1])
+    assert busy(99) == ("unreadable", 5, [0.1] * 4)
+
+
+def test_text_that_is_not_utf8_is_damage(tmp_path):
+    path = tmp_path / "a.toml"
+    path.write_bytes("[s]\nk = 'caf\u00e9'\n".encode("latin-1"))
+    found = read(path)
+    assert (found.status, found.line, found.values) == ("damaged", None, {})
+    assert found.reason == settingsfile.NOT_UTF8 == "not UTF-8 text"
+
+
+#: Whole numbers Python will not print, so nothing could show or write them back.
+ENDLESS = {"5000-digits": "1" * 5000, "long-hex": "0x" + "f" * 6000}
+
+
+@pytest.mark.parametrize("number", ENDLESS.values(), ids=ENDLESS)
+def test_a_number_without_end_is_damage(tmp_path, number):
+    path = tmp_path / "a.toml"
+    path.write_text(f"a = {number}\n", encoding="utf-8")
+    found = read(path)
+    assert (found.status, found.line, found.values) == ("damaged", None, {})
+    with pytest.raises(EditRefused):
+        edit(f"a = {number}\nb = 1\n", {((), "b"): 2})
+
+
+@pytest.mark.parametrize("text", [
+    "a = " + "[" * 5000 + "]" * 5000 + "\n", "a = 2024-13-45\n", "\x00" * 400],
+    ids=["deep", "bad-date", "nul"])
+def test_read_never_raises(tmp_path, text):
+    path = tmp_path / "a.toml"
+    path.write_bytes(text.encode())
+    assert read(path).status == "damaged"
 
 
 def test_a_folder_is_unreadable(tmp_path):
@@ -245,13 +305,6 @@ def test_a_change_of_anything_else_is_refused(monkeypatch):
 # --- replacing the file ------------------------------------------------------
 
 
-@pytest.fixture()
-def no_wait(monkeypatch):
-    waits = []
-    monkeypatch.setattr(settingsfile.time, "sleep", waits.append)
-    return waits
-
-
 def _replace_failing(monkeypatch, times):
     real, calls = os.replace, []
 
@@ -297,6 +350,44 @@ def test_a_failed_check_writes_nothing(tmp_path):
     with pytest.raises(CheckFailed):
         settingsfile.write_atomic(path, "a = 1\n", check=lambda p: seen.append(p.read_bytes()))
     assert seen == [b"a = 1\n"] and list(tmp_path.iterdir()) == []
+
+
+def test_the_temporary_file_is_this_programs_own(tmp_path):
+    path, seen = tmp_path / "a.toml", []
+    settingsfile.write_atomic(path, "a = 1\n", check=lambda p: seen.append(p.name) or True)
+    assert seen == [f"a.toml.{os.getpid()}.tmp"]
+    assert [p.name for p in tmp_path.iterdir()] == ["a.toml"]
+
+
+def test_two_programs_writing_at_once_leave_a_whole_file(tmp_path, monkeypatch):
+    """The other program writes, from start to end, while this one's file is open."""
+    path, others = tmp_path / "a.toml", []
+    one, two = "a = 1\n", "b = '" + "x" * 50 + "'\n"
+
+    def slow_open(name, mode="r", **kwargs):
+        file = open(name, mode, **kwargs)
+        if "w" in mode and not others:
+            others.append(name)
+            with monkeypatch.context() as patch:
+                patch.setattr(settingsfile.os, "getpid", lambda: 999_999_999)
+                settingsfile.write_atomic(path, two)
+            others.append(path.read_bytes().decode())
+        return file
+
+    monkeypatch.setattr(settingsfile, "open", slow_open, raising=False)
+    settingsfile.write_atomic(path, one)
+    assert others[1] == two and path.read_bytes().decode() == one
+    assert [p.name for p in tmp_path.iterdir()] == ["a.toml"]
+
+
+def test_the_new_file_is_on_the_disk_before_it_takes_the_name(tmp_path, monkeypatch):
+    """Without the sync a power cut can leave the name on an empty file."""
+    done, sync, replace = [], os.fsync, os.replace
+    monkeypatch.setattr(settingsfile.os, "fsync", lambda fd: (done.append("sync"), sync(fd)))
+    monkeypatch.setattr(settingsfile.os, "replace",
+                        lambda *names: (done.append("replace"), replace(*names)))
+    settingsfile.write_atomic(tmp_path / "a.toml", "a = 1\n")
+    assert done == ["sync", "replace"]
 
 
 def test_text_that_is_not_utf8_writes_nothing(tmp_path):
