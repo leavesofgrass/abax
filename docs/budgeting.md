@@ -38,5 +38,5 @@ also build a budget from the Python console:
 from abax.core import budget as B
 b = B.Budget(income=4000, categories=B.fifty_thirty_twenty(4000))
 for r, c, raw in B.budget_cells(b):
-    sheet.set_cell(r, c, raw)
+    sheet().set_cell(r, c, raw)
 ```

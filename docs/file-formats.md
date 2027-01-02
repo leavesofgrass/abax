@@ -117,7 +117,7 @@ older files migrate forward on load.
 
 ### View fidelity (schema v2)
 
-The envelope is now **schema v2** and additionally preserves a sheet's **view
+**Schema v2** additionally preserves a sheet's **view
 fidelity** — the layout you set up, not just its data. Each sheet may carry:
 
 - `col_widths` / `row_heights` — non-default column and row sizes (sparse, keyed
@@ -447,7 +447,7 @@ already exists.
 ## Statistical formats: Stata / SPSS (`.dta`, `.sav`) — needs `pyreadstat`
 
 [`abax/engine/statfiles.py`](https://github.com/leavesofgrass/abax/blob/main/abax/engine/statfiles.py) reads Stata (`.dta`),
-SPSS (`.sav`, `.zsav`) and SAS-transport-adjacent (`.por`) files via the optional
+SPSS (`.sav`, `.zsav` and the portable `.por`) files via the optional
 `pyreadstat` package. Variable names become the header row and values are
 converted to abax's cell types (dates/datetimes render as ISO strings). Import
 only — there's no writer. Without the package the read raises a clear

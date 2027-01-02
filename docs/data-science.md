@@ -511,7 +511,7 @@ abax installs **nothing on its own**: on first launch it shows a chooser where y
 pick the optional features you want — **nothing is selected by default.** Choose the
 **All** preset (or tick *Data science*) to get this analysis stack, add it later from
 **Tools → Install optional features** / **Preferences → System**, or install it up
-front with `abax deps` (disable installs entirely with `auto_install: false` or
+front with `abax deps` (disable installs entirely with `auto_install = false` or
 `ABAX_NO_AUTOINSTALL=1`). When `numpy` is present abax also **accelerates large
 aggregate reductions** ~3–4× — automatically and with the exact same results as the
 pure-Python path.

@@ -10,6 +10,40 @@ All notable changes to abax are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.22] — 2027-01-02
+
+A maintenance release: settings in TOML, a new default theme, and one file
+manager fix.
+
+### Added
+
+- **Onyx theme**, now the default in the window and the terminal: light gray on
+  black. Galaxy stays as a choice.
+- **Start fresh settings** (command palette) and `:settings-fresh` (terminal)
+  replace a damaged settings file with a new one and keep a copy of the old one.
+
+### Changed
+
+- **Settings are now kept in `settings.toml`**, in sections, with only the values
+  that differ from the defaults. Your comments, and settings abax does not know,
+  are kept when it saves.
+  - On Windows the file is in `%LOCALAPPDATA%\abax`, or `%APPDATA%\abax` without
+    the optional `platformdirs` package. Other systems use the same folder as
+    before.
+  - At the first start, abax writes the new file from `settings.json` and says
+    so. `settings.json` is left as it was.
+  - abax 0.1.21 still starts from `settings.json`. It will not see changes made
+    after the conversion.
+- A saved Galaxy theme becomes Onyx once, during the conversion. Choose Galaxy
+  again and it stays.
+
+### Fixed
+
+- A damaged settings file is no longer silently replaced by the defaults. abax
+  keeps a copy, says what is wrong, and does not save over the file.
+- A button added in the file manager is saved at once.
+- Two open windows no longer undo each other's settings changes.
+
 ## [0.1.21] — 2026-12-31
 
 ### Added

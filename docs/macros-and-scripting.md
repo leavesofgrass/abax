@@ -27,7 +27,7 @@ See also: [Python console](python-console.md) · [Terminal](terminal.md) ·
 > `ABAX_WORKER_MEM_MB` / `ABAX_WORKER_CPU_S` / `ABAX_WORKER_PROCS` environment
 > variables (the defaults are generous — big enough for real data-science work).
 >
-> **Code isolation is a setting with four levels** (`code_isolation`, or the
+> **Code isolation is a setting with four levels** (`isolation` under `[code]`, or the
 > command palette's **"Cycle code isolation"** — the Tools → Code isolation
 > submenu offers the levels directly):
 >
@@ -72,7 +72,7 @@ See also: [Python console](python-console.md) · [Terminal](terminal.md) ·
 > The GUI gates all of these behind a one-time **consent prompt**: the first time
 > you open the console/terminal or run a script/macro, abax warns you and asks you
 > to explicitly *Enable code execution*. The choice is remembered per profile (the
-> `code_consent` setting); set it back to `false` to be asked again.
+> `consent` setting under `[code]`); set it back to `false` to be asked again.
 
 ## The two extension points
 
@@ -273,8 +273,8 @@ myfuncs = "mypkg.abax_udfs"
 > package, and loading one **runs that code with your full privileges** —
 > importing the entry point executes the package's module top-level. That is
 > exactly the untrusted-code risk the console and macros carry, so plugin loading
-> is gated on an explicit consent setting, **`plugins_enabled`** (default
-> `False`):
+> is gated on an explicit consent setting, **`plugins`** under `[features]` (default
+> `false`):
 >
 > - **`discovered()`** merely *lists* what installed packages advertise. It reads
 >   metadata only and imports nothing, so it is **always safe** to call — no

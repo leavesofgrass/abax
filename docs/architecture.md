@@ -102,16 +102,15 @@ These are enforced by tests and by convention. Don't break them:
   `PySide6`/`PyQt6` directly except `_qtcompat.py`.
 - **All native persistence is JSON.** `.abax`/`.json` files use the workbook
   JSON envelope (`core/workbook.py`, `schema_version` 3); macro recordings use a
-  JSON envelope; settings and state are JSON (`settings.py`, `SCHEMA_VERSION` 5).
-  No pickle, no bespoke binary format. **Schema bumps stay back-compatible:** the
+  JSON envelope; state is JSON (`state.py`).
+  No pickle, no bespoke binary format. Settings are the exception to JSON: they
+  are TOML (`settings.py` and `settingsfile.py`, `SCHEMA_VERSION` 12). **Schema bumps stay back-compatible:** the
   workbook v2 view-fidelity keys (per-sheet `col_widths` / `row_heights` /
   `frozen` / `borders` / `merges`) and the v3 per-sheet `charts` key are
   *omitted when empty* so a plain grid's file is byte-for-byte unchanged, and
   read back with a default so an older v1/v2 file loads untouched (they survive
-  row/column insert & delete); settings v5 added
-  only defaulted, off/safe fields (iterative-calc knobs, accessibility toggles,
-  plugin consent), so older settings files simply take the defaults on lazy
-  migration.
+  row/column insert & delete). A `settings.json` from an older release is
+  converted to `settings.toml` once, and left in place.
 - **All paths go through `abax/_runtime.py`.** Use `_runtime.CONFIG_DIR`,
   `DATA_DIR`, `CACHE_DIR`, `LOG_DIR`. No hardcoded paths.
 - **Worker threads never touch Qt widgets.** Background work communicates with

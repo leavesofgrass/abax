@@ -64,8 +64,8 @@ command is a template with placeholders filled from the current context:
 | `{sel}` | every selected path, space-joined and quoted |
 
 Choose **Add button...** to define your own (label + command); it's saved in your settings
-(`fm_buttons`) and appears every session. Command output shows in a non-modal pane
-at the bottom. A command can be a shell one-liner or, naturally, `python -c …`.
+(`buttons` under `[file_manager]` in `settings.toml`) and appears every session.
+Command output shows in a non-modal pane at the bottom. A command can be a shell one-liner or, naturally, `python -c …`.
 
 Examples: `git status -s` (runs in `{dir}`), `echo {path}`, `open {path}`,
 `ffmpeg -i {path} {stem}.mp3`.
