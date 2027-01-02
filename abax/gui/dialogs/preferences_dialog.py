@@ -104,6 +104,12 @@ _CHART_BACKENDS = [
     ("matplotlib", "Matplotlib (falls back to SVG when not installed)"),
 ]
 
+
+def _fill(box: QSpinBox, value) -> None:
+    """Show a number, or the box's nearest limit: Qt raises for one past 32 bits."""
+    box.setValue(max(box.minimum(), min(int(value), box.maximum())))
+
+
 # (calc_model key, label) — mirrors calculator_panel._MODELS (key = its 3rd field).
 _CALC_MODELS = [
     ("alg", "Algebraic"),
@@ -396,12 +402,12 @@ class PreferencesDialog(QDialog):
 
         on = bool(getattr(s, "autosave_enabled", True))
         self._autosave_on.setChecked(on)
-        self._autosave_interval.setValue(int(getattr(s, "autosave_interval", 30) or 30))
+        _fill(self._autosave_interval, getattr(s, "autosave_interval", 30) or 30)
         self._autosave_interval.setEnabled(on)
         self._code_consent.setChecked(bool(getattr(s, "code_consent", False)))
         self._select(self._isolation, getattr(s, "code_isolation", "isolated"))
         self._auto_install.setChecked(bool(getattr(s, "auto_install", True)))
-        self._windowed_capacity.setValue(int(getattr(s, "windowed_store_capacity", 0) or 0))
+        _fill(self._windowed_capacity, getattr(s, "windowed_store_capacity", 0) or 0)
 
     @staticmethod
     def _select(combo: QComboBox, key) -> None:

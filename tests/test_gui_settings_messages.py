@@ -106,6 +106,60 @@ def test_with_nothing_to_say_the_hint_is_shown(make):
     assert _shown(make()).startswith("F1 shortcuts")
 
 
+def test_the_program_hands_the_window_what_the_load_said(app, make, file, monkeypatch):
+    """Through ``run_gui`` itself, with only the event loop and the question taken out."""
+    from abax.gui import _qtcompat, runner
+    from abax.gui.dialogs import deps_dialog
+
+    class App:
+        instance = staticmethod(lambda: app)
+
+        def __new__(cls, _argv):
+            return cls.it
+
+        class it:  # noqa: N801
+            setApplicationName = staticmethod(lambda _name: None)  # noqa: N815
+            exec = staticmethod(lambda: 7)
+
+    opened, window = [], main_window.MainWindow
+
+    def open_window(settings, _state, _registry, *said):
+        with monkeypatch.context() as patch:       # ``make`` opens the real one
+            patch.setattr(main_window, "MainWindow", window)
+            opened.append(make(settings, *said))
+        return opened[-1]
+
+    monkeypatch.setattr(_qtcompat, "QApplication", App)
+    monkeypatch.setattr(main_window, "MainWindow", open_window)
+    monkeypatch.setattr(deps_dialog, "maybe_prompt", lambda _window: None)
+    monkeypatch.setattr(runner, "_enable_crash_dump", lambda: None)
+    monkeypatch.setattr(runner.sys, "excepthook", runner.sys.excepthook)
+    file.write_bytes(DAMAGED)
+    assert runner.run_gui() == 7
+    assert _shown(opened[0]) == (
+        "Settings damaged: line 2 of settings.toml. A copy is kept as settings.toml.bad. "
+        "Defaults are in use and changes are not saved. "
+        "To start over, use Start fresh settings.")
+    assert file.read_bytes() == DAMAGED
+
+
+def test_a_huge_interval_does_not_stop_the_start(make, file):
+    from abax.gui.dialogs.preferences_dialog import PreferencesDialog
+
+    text = ("[autosave]\ninterval_secs = 99999999999\n\n"
+            "[features]\nwindowed_store_capacity = 99999999999\n")
+    file.write_text(text, encoding="utf-8")
+    settings, report = load_settings_report()
+    win = make(settings, report)
+    assert win._autosave.isActive() and win._autosave.interval() == 86_400_000
+    win._autosave.timeout.emit()
+    assert settings.autosave_interval == 99999999999
+    assert file.read_text(encoding="utf-8") == text
+    dialog = PreferencesDialog(win)                    # it opens, at its own limits
+    assert dialog._autosave_interval.value() == dialog._autosave_interval.maximum()
+    assert dialog._windowed_capacity.value() == dialog._windowed_capacity.maximum()
+
+
 # --- saving ------------------------------------------------------------------
 
 
@@ -153,6 +207,40 @@ def test_preferences_say_every_time_that_nothing_was_saved(make, file):
         win.posted.clear()
         PreferencesDialog(win)._persist()
         assert win.posted == [(NOT_SAVED, True)]
+
+
+def test_the_first_run_question_says_that_nothing_was_saved(make, file):
+    from abax.gui.dialogs.deps_dialog import DependencyChooser
+
+    settings, _report = _damaged(file)
+    win = make(settings)
+    DependencyChooser(win).reject()
+    assert win.posted == [(NOT_SAVED, True)] and _shown(win) == NOT_SAVED
+
+
+def test_the_faceplate_folder_says_that_nothing_was_saved(make, file, tmp_path, monkeypatch):
+    from abax.gui import _qtcompat
+
+    monkeypatch.setattr(_qtcompat.QFileDialog, "getExistingDirectory",
+                        staticmethod(lambda *_a, **_k: str(tmp_path)))
+    settings, _report = _damaged(file)
+    win = make(settings)
+    win.set_faceplate_folder()
+    assert settings.faceplate_assets_dir == str(tmp_path)
+    assert win.posted == [(NOT_SAVED, True)] and _shown(win) == NOT_SAVED
+
+
+def test_the_file_manager_says_that_nothing_was_saved(make, file, tmp_path, monkeypatch):
+    from abax.gui.dialogs import filemanager_dialog as fm
+
+    answers = iter([("Zip", True), ("zip {file}", True)])
+    monkeypatch.setattr(fm.QInputDialog, "getText", staticmethod(lambda *_a, **_k: next(answers)))
+    monkeypatch.chdir(tmp_path)
+    settings, _report = _damaged(file)
+    win = make(settings)
+    dialog = fm.FileManagerDialog(win)
+    dialog._add_button()
+    assert win.posted[-1] == (NOT_SAVED, True) and dialog._status.text() == NOT_SAVED
 
 
 def test_a_button_added_in_the_file_manager_is_saved_at_once(make, file, tmp_path, monkeypatch):

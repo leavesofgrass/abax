@@ -776,7 +776,8 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
             return
         if getattr(self._settings, "autosave_enabled", True):
             secs = int(getattr(self._settings, "autosave_interval", 30) or 30)
-            timer.start(max(1, secs) * 1000)
+            # Qt counts milliseconds in 32 bits; once a day is as rare as it gets.
+            timer.start(min(max(1, secs), 86400) * 1000)
         else:
             timer.stop()
 
