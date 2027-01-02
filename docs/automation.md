@@ -182,4 +182,3 @@ formats, the science/RF toolkit — reach through `book.workbook` (the core
 `Workbook`) or `sheet.core` (the core `Sheet`); see
 [macros & scripting](macros-and-scripting.md) and
 [architecture](architecture.md).
-```

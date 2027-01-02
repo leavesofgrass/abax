@@ -699,7 +699,7 @@ supported default and matches NEC on the validation cases.
 
 ## Signal / DSP
 
-RF signal work is served by the no-numpy DSP stack (*Tools → Signal / data tool*):
+RF signal work is served by the no-numpy DSP stack (*Tools → Scientific → Signal / data tool*):
 FFT / STFT / spectrogram, **Welch PSD** (real one-sided and complex **I/Q**
 two-sided — a two-column selection is read as quadrature), interpolation,
 Butterworth/FIR filters, and ODE solvers. See
