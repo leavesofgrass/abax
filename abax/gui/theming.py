@@ -50,7 +50,7 @@ ONYX = Theme(
     bg_primary="#000000", bg_secondary="#0c0c0c", bg_tertiary="#1a1a1a",
     fg_primary="#d6d6d6", fg_secondary="#8f8f8f", accent="#7ab4f5",
     # Blue and orange, told apart without seeing red from green.
-    border="#5a5a5a", success="#7ab4f5", warning="#f2a65a", error="#ff9a8c",
+    border="#666666", success="#7ab4f5", warning="#f2a65a", error="#ff9a8c",
     selection_bg="#1c3554", selection_fg="#d6d6d6",
 )
 
@@ -181,9 +181,17 @@ def _read_qss(name: str) -> str:
 def apply_theme(app, name: str, tokens: dict, extra_qss: str = "") -> None:
     text = _read_qss(name).format(**tokens)
     if theme_for(name).selection_fg:
-        # The shared file leaves selected text in a field to the system palette,
-        # which was chosen for the accent, not for this theme's own selection.
-        text += f"\nQLineEdit {{ selection-color: {tokens['selection_fg']}; }}\n"
+        # The shared file leaves selected text to the system palette, which was
+        # chosen for the accent, not for this theme's own selection. That is so
+        # dark that a menu item also needs an edge to be seen as the chosen one.
+        text += ("\nQLineEdit, QTextEdit, QPlainTextEdit {"
+                 f" selection-background-color: {tokens['selection_bg']};"
+                 f" selection-color: {tokens['selection_fg']}; }}"
+                 # The Windows 11 style takes the color of a selected cell's text
+                 # only from a rule like this one, and else writes it in black.
+                 f"\nQTableView::item:selected {{ background: {tokens['selection_bg']};"
+                 f" color: {tokens['selection_fg']}; }}"
+                 f"\nQMenu::item:selected {{ border: 1px solid {tokens['accent']}; }}\n")
     app.setStyleSheet(text + extra_qss)
 
 

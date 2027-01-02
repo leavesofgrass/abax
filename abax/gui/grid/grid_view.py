@@ -68,6 +68,40 @@ _ARROWS = {Qt.Key.Key_Up: (-1, 0), Qt.Key.Key_Down: (1, 0),
            Qt.Key.Key_Left: (0, -1), Qt.Key.Key_Right: (0, 1)}
 
 
+def paint_current_outline(painter, option, index, window) -> None:
+    """Outline the current cell, in a theme that has a selection color of its own.
+
+    Such a color is too quiet for the one current cell to stand out from the
+    others selected with it. The other themes are drawn as they always were.
+    """
+    theme = getattr(window, "_theme", None)
+    current = window._table.currentIndex()
+    if theme is None or not theme.selection_bg or not current.isValid():
+        return
+    at = (current.row(), current.column())
+    # In a merge only the first cell is drawn, over the whole of it.
+    at = window._doc.workbook.sheet.merge_anchor(*at) or at
+    if (index.row(), index.column()) != at:
+        return
+    color, rect, width = theme.q_color("accent"), option.rect, 2
+    painter.fillRect(QRect(rect.left(), rect.top(), rect.width(), width), color)
+    painter.fillRect(QRect(rect.left(), rect.bottom() + 1 - width, rect.width(), width), color)
+    painter.fillRect(QRect(rect.left(), rect.top(), width, rect.height()), color)
+    painter.fillRect(QRect(rect.right() + 1 - width, rect.top(), width, rect.height()), color)
+
+
+class FrozenDelegate(QStyledItemDelegate):
+    """Draws the cells of a frozen pane: as Qt does, with the current one outlined."""
+
+    def __init__(self, view, window) -> None:
+        super().__init__(view)
+        self._win = window
+
+    def paint(self, painter, option, index):  # noqa: N802 (Qt override)
+        super().paint(painter, option, index)
+        paint_current_outline(painter, option, index, self._win)
+
+
 class GridDelegate(QStyledItemDelegate):
     """Editor delegate: list-validation dropdowns + Excel commit-and-move.
 
@@ -92,12 +126,14 @@ class GridDelegate(QStyledItemDelegate):
         if self._paint_sparkline(painter, option, index):
             sheet = self._win._doc.workbook.sheet
             self._paint_cell_borders(painter, option, sheet, index)
+            paint_current_outline(painter, option, index, self._win)
             return
         super().paint(painter, option, index)
         sheet = self._win._doc.workbook.sheet
         self._paint_cell_borders(painter, option, sheet, index)
         if sheet.get_comment(index.row(), index.column()) is not None:
             self._paint_comment_marker(painter, option)
+        paint_current_outline(painter, option, index, self._win)
         self._maybe_paint_fill_handle(painter, option, index)
         edges = sheet.spill_edges(index.row(), index.column())
         if not edges:

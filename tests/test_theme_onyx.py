@@ -78,7 +78,8 @@ def test_onyx_is_first_everywhere():
     ("selection_fg", "selection_bg", 4.5),
     ("error", "bg_primary", 4.5), ("accent", "bg_primary", 4.5),
     ("warning", "bg_primary", 4.5), ("success", "bg_primary", 4.5),
-    ("border", "bg_primary", 3), ("accent", "bg_tertiary", 3),
+    ("border", "bg_primary", 3), ("border", "bg_secondary", 3),
+    ("border", "bg_tertiary", 3), ("accent", "bg_tertiary", 3),
 ])
 def test_onyx_contrast(front, back, least):
     colors = ONYX.tokens()
@@ -132,12 +133,15 @@ def _applied(name):
 
 def test_onyx_marks_a_selection_in_its_own_colors():
     text = _applied("onyx")
-    assert text.count("selection-background-color: #1c3554") == 2   # a field and the grid
+    # A field, the grid, and the rule for every text box.
+    assert text.count("selection-background-color: #1c3554") == 3
     assert text.count("selection-color: #d6d6d6") == 2
     assert "selection-background-color: #7ab4f5" not in text
     menu = text[text.index("QMenu::item:selected"):]
     assert "background-color: #1c3554" in menu[:menu.index("}")]
     assert "border: 1px solid #7ab4f5" in text                      # focus is the accent
+    own = text[text.rindex("QMenu::item:selected"):]
+    assert "border: 1px solid #7ab4f5" in own[:own.index("}")]
     assert _applied("nowhere") == text
 
 
@@ -216,3 +220,129 @@ def test_a_theme_preferences_does_not_know_is_kept(make):
     assert dialog._theme.currentText() == "my own" and dialog._tui_theme.currentText() == "light"
     dialog._on_ok()
     assert (win._settings.theme, win._settings.tui_theme) == ("my own", "light")
+
+
+# --- the style sheet and the grid, drawn -------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["QLineEdit", "QPlainTextEdit"])
+def test_selected_text_has_onyx_colors_in_every_text_box(app, kind):
+    from abax.gui import _qtcompat
+    from abax.gui._qtcompat import QColor
+
+    theming.apply_theme(app, "onyx", ONYX.tokens())
+    try:
+        box = getattr(_qtcompat, kind)()
+        box.ensurePolished()
+        palette = box.palette()
+        assert palette.highlight().color() == QColor("#1c3554")
+        assert palette.highlightedText().color() == QColor("#d6d6d6")
+    finally:
+        app.setStyleSheet("")
+
+
+def _selected_block(make, theme, **merge):
+    """A window with B2:C3 selected and B2 current; the grid's view."""
+    from abax.gui._qtcompat import QItemSelection, QItemSelectionModel
+
+    win = make(theme=theme)
+    sheet = win._doc.workbook.sheet
+    for row in range(5):
+        for col in range(5):
+            sheet.set_cell(row, col, str(row * 10 + col))
+    if merge:
+        sheet.merge_cells(*merge["cells"])
+    win.refresh_table()
+    win.resize(700, 400)
+    win.show()
+    table = win._table
+    table.setCurrentCell(1, 1)
+    model = table.model()
+    table.selectionModel().select(QItemSelection(model.index(1, 1), model.index(2, 2)),
+                                  QItemSelectionModel.SelectionFlag.ClearAndSelect)
+    return win, table
+
+
+def _cell(view, row, col):
+    """The colors of one drawn cell, as rows of names."""
+    image = view.viewport().grab().toImage()
+    rect = view.visualRect(view.model().index(row, col))
+    return [[image.pixelColor(x, y).name() for x in range(rect.left(), rect.right() + 1)]
+            for y in range(rect.top(), rect.bottom() + 1)]
+
+
+def _ring(cell, width=2):
+    """The colors in the outer ``width`` pixels of a cell."""
+    return {color for y, line in enumerate(cell) for x, color in enumerate(line)
+            if min(x, y, len(line) - 1 - x, len(cell) - 1 - y) < width}
+
+
+def test_the_current_cell_stands_out_in_an_onyx_selection(make):
+    win, table = _selected_block(make, "onyx")
+    assert _ring(_cell(table, 1, 1)) == {"#7ab4f5"}
+    inside = [line[2:-2] for line in _cell(table, 1, 1)[2:-2]]
+    assert "#7ab4f5" not in {color for line in inside for color in line}
+    for other in ((1, 2), (2, 1), (2, 2), (3, 3)):
+        assert "#7ab4f5" not in _ring(_cell(table, *other))
+    table.setCurrentCell(3, 3)
+    assert _ring(_cell(table, 1, 1)) != {"#7ab4f5"} and "#7ab4f5" in _ring(_cell(table, 3, 3))
+
+
+@pytest.mark.parametrize("style", ["windows11", "windowsvista", "fusion"])
+def test_selected_cells_keep_light_text_in_every_style(app, make, style):
+    """The Windows 11 style wrote it in the page's own black, on the dark blue."""
+    before = app.style().objectName()
+    if app.setStyle(style) is None:
+        pytest.skip(f"no {style} style here")
+    try:
+        _win, table = _selected_block(make, "onyx")
+        found = {color for line in _cell(table, 1, 2) for color in line}
+        assert "#1c3554" in found and "#d6d6d6" in found
+        inside = {color for line in _cell(table, 1, 2)[5:-5] for color in line[5:-5]}
+        assert "#000000" not in inside
+    finally:
+        app.setStyle(before)
+
+
+def test_a_merged_current_cell_is_outlined_whole(make):
+    _win, table = _selected_block(make, "onyx", cells=(1, 1, 2, 2))
+    table.setCurrentIndex(table.model().index(2, 2))   # inside the merge, never drawn
+    assert table.currentRow() == 2
+    cell = _cell(table, 1, 1)
+    assert len(cell) > table.rowHeight(1)
+    assert "#7ab4f5" in _ring(cell) <= {"#7ab4f5", "#3b82f6", "#ffffff"}   # the fill handle
+
+
+def test_frozen_rows_show_the_current_cell_too(make):
+    win, _table = _selected_block(make, "onyx")
+    win._frozen.freeze(3, 0)
+    assert _ring(_cell(win._frozen._top, 1, 1)) == {"#7ab4f5"}
+    assert "#7ab4f5" not in _ring(_cell(win._frozen._top, 1, 2))
+
+
+@pytest.mark.parametrize("theme", ["galaxy", "light", "nord"])
+def test_the_other_themes_draw_the_current_cell_as_before(make, monkeypatch, theme):
+    """Every pixel, with the outline code and without it.
+
+    Also with nothing selected: the accent, which an outline would have, is the
+    color of a selection in these themes, and would not show on one.
+    """
+    from abax.gui.grid import grid_view
+
+    win, table = _selected_block(make, theme)
+    win._frozen.freeze(0, 1)
+    left = win._frozen._left
+
+    def drawn():
+        cells = []
+        for row, col, view in ((1, 1, table), (1, 0, left)):
+            for clear in (False, True):
+                table.setCurrentCell(row, col)
+                if clear:
+                    table.clearSelection()
+                cells += [_cell(view, row, col), _cell(table, 2, 2)]
+        return cells
+
+    now = drawn()
+    monkeypatch.setattr(grid_view, "paint_current_outline", lambda *_a: None)
+    assert drawn() == now

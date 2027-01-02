@@ -16,6 +16,7 @@ the virtualized grid).
 from __future__ import annotations
 
 from .._qtcompat import QAbstractItemView, QEvent, QObject, Qt, QTableView
+from .grid_view import FrozenDelegate
 
 
 class FrozenPanes(QObject):
@@ -60,6 +61,7 @@ class FrozenPanes(QObject):
         ov.setAccessibleName(f"{name}, a copy")
         ov.setModel(self._main.model())
         ov.setSelectionModel(self._main.selectionModel())  # selection shows through
+        ov.setItemDelegate(FrozenDelegate(ov, self._win))
         ov.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         # The cursor is shared: without this a view scrolls itself to the
         # cursor, away from the cells it is there to show.
