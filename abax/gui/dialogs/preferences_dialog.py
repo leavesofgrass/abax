@@ -87,9 +87,12 @@ _ANNOUNCE = [
     ("none", "None"),
 ]
 
-# The three code-isolation levels, matching mixin_console._ISOLATION_ORDER.
+# The four code-isolation levels, matching mixin_console._ISOLATION_ORDER.
+# Every saved level must be listed: one that is missing shows as the first
+# item, and OK would then turn isolation off.
 _ISOLATION = [
     ("off", "Off — in-process (no isolation)"),
+    ("restricted", "Restricted — own process, no OS access"),
     ("isolated", "Isolated — worker + resource limits (default)"),
     ("strict", "Strict — OS sandbox (no network, scratch-only writes)"),
 ]
