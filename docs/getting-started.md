@@ -57,7 +57,7 @@ If you have `just` installed, `just install` runs the full developer setup for y
 | `gui-pyqt` | `PyQt6` (GPL/commercial) | An alternative Qt binding; the GUI runs unchanged on either |
 | `tui` | `textual`, `windows-curses` (Windows only, Python 3.14 or older) | Richer terminal UI support — `windows-curses` is what makes the curses TUI run on Windows. It has no release for Python 3.15 yet; the Textual view works there |
 | `excel` | `openpyxl` | Reading and writing `.xlsx` workbooks |
-| `fast-io` | `msgspec`, `platformdirs` | Faster JSON and OS-correct config/data paths |
+| `fast-io` | `msgspec`, `platformdirs` | OS-correct config/data paths (`platformdirs`). `msgspec` is installed too, but abax does not use it at present |
 | `terminal` | `pyte` | A true PTY terminal panel. On Windows the ConPTY backend also needs `pywinpty`, which **no pip extra installs** (not even `all`) — it comes from `abax deps` or the first-launch feature chooser |
 | `parquet` | `pyarrow` | Parquet / Feather I/O |
 | `science` | numpy, pandas, scipy, pyarrow, scikit-learn, statsmodels, lifelines, pingouin, scikit-survival | The data-science / (bio)statistics stack behind the analysis, ML, and graphing tools |
@@ -83,8 +83,8 @@ If you have `just` installed, `just install` runs the full developer setup for y
 > background (best-effort, non-blocking) and remembered. Re-open it any time from
 > *Tools → Install optional features now*. In the TUI/headless, `abax deps` installs
 > everything, or `pip install abax[science]` (etc.) picks specific extras. Opt out
-> of prompting/auto-install entirely with `auto_install: false` or
-> `ABAX_NO_AUTOINSTALL=1`. See [Configuration → Auto-install](configuration.md#auto-install).
+> of prompting/auto-install entirely with `auto_install = false` (under
+> `[dependencies]` in `settings.toml`) or `ABAX_NO_AUTOINSTALL=1`. See [Configuration → Auto-install](configuration.md#auto-install).
 
 ### Install profiles & footprint
 
@@ -226,7 +226,7 @@ Save with `Ctrl+S` and pick a filename. The extension chooses the format:
 - `myfile.csv` / `.tsv` — plain delimited text.
 - `myfile.xlsx` — Excel (requires the `excel` extra).
 
-All of abax's own persistence is JSON, so `.abax`/`.json` round-trips everything losslessly. CSV and Excel keep what those formats can represent.
+abax's own workbook format is JSON, so `.abax`/`.json` round-trips everything losslessly. (Settings are separate, in `settings.toml`.) CSV and Excel keep what those formats can represent.
 
 ### 5. Reopen or inspect from the CLI
 

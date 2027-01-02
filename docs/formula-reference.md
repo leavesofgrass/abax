@@ -103,12 +103,12 @@ trapped by `IFERROR` / `IFNA` / `ISERROR`.
 `#CIRC!` is the **default** answer to a circular reference: normal evaluation
 reports it rather than looping. A circular reference can instead be **resolved**
 by opt-in **iterative calculation** — off by default, enabled with the
-`calc_iterative` setting (with `calc_max_iterations`, default `100`, and
-`calc_max_change`, default `0.001`). When enabled, pressing **F9** (Recalculate)
+`iterative` setting under `[calculation]` (with `max_iterations`, default `100`,
+and `max_change`, default `0.001`). When enabled, pressing **F9** (Recalculate)
 fixed-point iterates every formula cell: a circular read reads the previous
 iteration's value instead of `#CIRC!`, so an accumulator (`B1 = A1 + B1`) or a
 convergent model settles. Iteration stops once the largest change across a sweep
-is within `calc_max_change`, or at the `calc_max_iterations` cap. With the
+is within `max_change`, or at the `max_iterations` cap. With the
 setting off, a genuine circular reference still reports `#CIRC!`.
 
 ## Functions

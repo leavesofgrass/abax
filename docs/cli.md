@@ -38,7 +38,7 @@ These are parsed before any command. `--version` and `--deps` are *fast paths*: 
 
 ```bash
 $ abax --version
-abax 0.1.21
+abax 0.1.22
 ```
 
 ### `--deps`
@@ -56,7 +56,7 @@ abax optional dependencies: 20 ok, 4 missing (Python 3.13)
 
   auto-install: on  (25/29 optional packages present; run 'abax deps' to fetch the rest)
 
-  config: C:\Users\you\AppData\Roaming\abax
+  config: C:\Users\you\AppData\Local\abax
   data:   C:\Users\you\AppData\Local\abax
   cache:  C:\Users\you\AppData\Local\abax\Cache
   log:    C:\Users\you\AppData\Local\abax\Logs
@@ -148,6 +148,7 @@ keys**. Key features:
 | `:table [NAME]` | Name the current region as a structured table (top row = headers) so formulas can use `NAME[Column]`; no args lists tables |
 | `:tasks` | List the active project's tasks (id, title, status, due) in a **read-only** scrollable overlay — the project on the active sheet, else the first registered one |
 | `:critpath` | Show that project's CPM critical path — the zero-slack chain, one `id  title` hop per row — in the same read-only overlay (a dependency cycle is reported on the status line) |
+| `:settings-fresh` | Replace a damaged settings file with a new one; a copy of the damaged file is kept (see [Configuration](configuration.md#a-damaged-settings-file)) |
 | `:auth HOST HEADER VALUE` | Set a **session-only** live-data request header for HOST (e.g. `:auth api.x Authorization Bearer tok`); `:auth` lists hosts, `:noauth [HOST]` clears. Never persisted |
 | `:` commands | `:w` `:q` write/quit, `:find`, `:rpn`, `:fmt`, `:py`, `:!cmd`, `:func`, `:sheet`, `:pivot`, `:describe`, `:trace`, `:live`, `:extern`, … |
 
@@ -384,8 +385,9 @@ On first GUI launch abax offers these through a feature chooser — **nothing is
 installed unless you choose it** (see
 [configuration.md](configuration.md#auto-install)); `abax deps` installs the whole
 set at once and synchronously. The Qt GUI binding is *not* installed this way — you choose it
-with `pip install abax[gui]`. Set `ABAX_NO_AUTOINSTALL=1` (or `auto_install:
-false` in settings) to disable automatic installation entirely.
+with `pip install abax[gui]`. Set `ABAX_NO_AUTOINSTALL=1` (or `auto_install =
+false` under `[dependencies]` in `settings.toml`) to disable automatic installation
+entirely.
 
 ### `macro list` — list macros and UDFs
 
@@ -441,7 +443,9 @@ package, zipapp, or frozen binary), Python version and platform, the
 optional-dependency matrix (what's installed vs. available), the active
 **code-isolation** level and which sandbox confinement is selected/available,
 the runtime directories (config / data / cache / log) and whether each is
-writable, and whether `settings.json` parses. It never installs anything and
+writable, and whether `settings.toml` parses. It also lists any kept copies of a
+damaged settings file. It only looks: it does not convert or repair settings. It
+never installs anything and
 never crashes when a confinement or directory is unavailable — a quick first
 stop when a feature seems missing, and the most useful thing to attach to a bug
 report.
@@ -459,7 +463,7 @@ Summary: ok. No problems found.
 abax doctor: environment health report
 
 abax
-  version: 0.1.21
+  version: 0.1.22
   build: installed package
   location: /usr/lib/python3.13/site-packages/abax
 

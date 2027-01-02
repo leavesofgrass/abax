@@ -382,7 +382,7 @@ it. Editing and deleting are each a single undo step, so `Ctrl+Z` restores
 exactly what was there.
 
 **Rendering backend.** The `chart_backend` setting (*Preferences → Appearance →
-Embedded charts*, or `settings.json` — see
+Embedded charts*, or `[display]` in `settings.toml`; see
 [Configuration](configuration.md#settings-fields)) picks the renderer:
 
 - `auto` (default) — matplotlib when it is installed, else the built-in
@@ -430,12 +430,12 @@ sheet.
 
 ## Themes, zoom, and fonts
 
-abax ships a dozen built-in themes under *View → Theme*: Galaxy, Dark One,
-**Dracula**, **Tokyo Night**, **Gruvbox Dark**, **Monokai**, Nord, Solarized,
-CRT green, CRT amber, Light, and High contrast — mostly dark, with light and
-high-contrast options. Pick one directly from the submenu, or open the chooser
-(with a live preview) via `Ctrl+T` (*View → Choose theme…*). Your choice is
-remembered in settings.
+abax ships thirteen built-in themes under *View → Theme*: Onyx (the default),
+Galaxy, Dark One, **Dracula**, **Tokyo Night**, **Gruvbox Dark**, **Monokai**,
+Nord, Solarized, CRT green, CRT amber, Light, and High contrast. Most are dark,
+with light and high-contrast options. Pick one directly from the submenu, or open
+the chooser (with a live preview) via `Ctrl+T` (*View → Choose theme…*). Your
+choice is remembered in settings.
 
 **Zoom** scales the whole UI font under the *View* menu:
 
@@ -460,7 +460,7 @@ the QPainter calculator faceplates, so the LCD/keypad keep their display fonts.
 ## Preferences
 
 *Edit → Preferences…* (`Ctrl+,`) opens a tabbed dialog that is the one place to
-manage every persistent setting, so you rarely need to hand-edit `settings.json`:
+manage the common settings, so you rarely need to hand-edit `settings.toml`:
 
 - **Appearance** — the GUI theme, the TUI theme, the OpenDyslexic font toggle, the
   default zoom, the interface toggles (show toolbar, vim-style modal keys, mode
@@ -473,13 +473,18 @@ manage every persistent setting, so you rarely need to hand-edit `settings.json`
   (degrees / radians), and the optional faceplate-art folder.
 - **System** — autosave (on/off + interval); **code execution** (an *allow code
   execution* consent switch you can grant **or revoke** here, plus the isolation
-  level: off / restricted / isolated / strict); and **optional dependencies** (the
+  level: off / isolated / strict); and **optional dependencies** (the
   auto-install toggle and a *Manage optional features…* button that opens the
   feature chooser).
 
 Appearance and interface changes apply live; **OK** / **Apply** persist to
-`settings.json` and **Cancel** reverts the live appearance. Calculator and TUI
+`settings.toml` and **Cancel** reverts the live appearance. Calculator and TUI
 settings take effect the next time you open the calculator / launch the TUI.
+
+If the settings file is damaged, abax says so at startup and does not save over
+it. **Start fresh settings**, in the command palette, keeps a copy of the damaged
+file and starts a new one. See
+[a damaged settings file](configuration.md#a-damaged-settings-file).
 
 ## Formula precedents
 
@@ -514,10 +519,10 @@ immediately flushes the pending edits.
 `#CIRC!`. If you have a deliberate circular model (say a spreadsheet that
 converges by feedback), turn on **iterative calculation** — it's **off by
 default**, like Excel — and `F9` then resolves the loop by capped fixed-point
-iteration instead. It's an opt-in switch in `settings.json`
-(`calc_iterative = true`) together with two limits, the maximum number of passes
-(`calc_max_iterations`, default 100) and the max-change convergence tolerance
-(`calc_max_change`, default 0.001). Once enabled, `F9` iterates until every cell
+iteration instead. It's an opt-in switch in `settings.toml`
+(`iterative = true` under `[calculation]`) together with two limits, the maximum
+number of passes (`max_iterations`, default 100) and the max-change convergence
+tolerance (`max_change`, default 0.001). Once enabled, `F9` iterates until every cell
 settles within the tolerance or the pass cap is reached. The status bar says
 `recalculated, settled in` and the number of passes, or `Error: not settled
 after` and the number of passes.
@@ -558,7 +563,9 @@ testing, and the known gaps. No one has tested this release with NVDA, JAWS or
 a Braille display.
 
 The **Accessibility** tab of *Edit → Preferences…* has these settings, saved to
-`settings.json`:
+`settings.toml`. The names in brackets are the setting names; the file keeps them
+under `[accessibility]`, except `high_contrast`, which is under `[display]`, and
+`tui_screen_reader`, which is written there as `terminal_screen_reader`.
 
 - **Announcements** (`announce_level`) — *All messages* (the default), *Errors
   and mode changes only*, or *None*.

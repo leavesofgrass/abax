@@ -44,7 +44,7 @@ pure-Python fallback so the app still runs without them:
 | Package | License | Used for |
 |---------|---------|----------|
 | openpyxl | MIT | Excel `.xlsx` import/export |
-| msgspec | BSD-3-Clause | fast JSON I/O (stdlib `json` fallback) |
+| msgspec | BSD-3-Clause | part of the `fast-io` extra; not used at present |
 | platformdirs | MIT | config/data/cache dirs (stdlib fallback) |
 | textual | MIT | rich TUI (curses fallback) |
 | rich | MIT | TUI rendering |

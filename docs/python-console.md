@@ -14,7 +14,7 @@ script runner) · [Data science overview](data-science.md) · [Terminal](termina
 > profile). In the GUI it runs **out-of-process** in a resource-limited worker: a
 > crash, hang, or runaway allocation there can't take abax down, and a runaway
 > command can be **Interrupt**ed (which kills the worker; the next command respawns
-> it). How far the worker is confined is the `code_isolation` setting — `off`,
+> it). How far the worker is confined is the `isolation` setting under `[code]` — `off`,
 > `isolated` (default), `restricted`, or `strict`. This matters for the file
 > recipes below: reading and writing files on disk needs `off` or `isolated`;
 > `restricted` and `strict` deliberately block filesystem and network access. See

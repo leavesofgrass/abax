@@ -36,8 +36,8 @@ concrete models across three families:
 The model list (`_MODELS` in `abax/gui/calc/calculator_panel.py`) is ordered
 Algebraic, then the three HP Voyager models, then the four TI graphing skins. The
 **default model is the HP-16C**, and both the chosen model and faceplate style
-persist across sessions (they're saved as `calc_model` / `calc_style` in
-settings).
+persist across sessions (they're saved as `model` / `style` under
+`[calculator]` in settings).
 
 Whatever model is showing, you can type on your keyboard — the faceplate has
 focus, so digits, operators, `Enter`, and `Backspace` go straight to it. You can
@@ -399,7 +399,8 @@ resolve.
 - **Memory**: `M+` adds the current value to `M`, `MR` recalls `M` into the
   expression, `MC` clears `M`.
 - **Deg/Rad**: the `Deg` toggle switches trig between degrees and radians; the
-  mode is shown next to the value and persists across sessions (`calc_degrees`).
+  mode is shown next to the value and persists across sessions (`degrees` under
+  `[calculator]`).
 
 On any error the display shows `Error` and `Ans` is left unchanged. Like the
 other models it exposes its current value to the cell bridge, so "Get from cell"
@@ -474,14 +475,15 @@ abax looks for an assets folder holding per-model subfolders (each with a
 `background.png` and a `*.kml` layout), in this order:
 
 1. An explicit **image folder** you set in *Tools → Calculator faceplates → Set
-   image folder…* (saved in settings as `faceplate_assets_dir`). abax checks both
+   image folder…* (saved as `faceplate_assets_dir` under `[calculator]` in
+   settings). abax checks both
    `<folder>/<model>` and `<folder>` itself.
 2. The **`ABAX_FACEPLATE_DIR`** environment variable, pointing at the same kind
    of assets root.
 3. A local **`qrpn-voyager`** (or `qv`) checkout next to your working directory
    or the abax tree — under `qrpn/assets/voyager/<model>` — so contributors who
    have it handy get the art with no configuration.
-4. Assets fetched into abax's cache (via *Tools → Fetch…*, when available).
+4. Assets already in abax's cache, if any are there.
 
 A usable model directory must contain a `background.png` and at least one `*.kml`
 file. abax only **reads** these files in place — it never bundles or copies them,
