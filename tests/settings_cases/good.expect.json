@@ -1,0 +1,22 @@
+{
+  "status": "ok",
+  "values": {
+    "version": 1,
+    "colors": {
+      "name": "blue",
+      "bright": true
+    },
+    "sizes": {
+      "width": 80,
+      "scale": 1.25,
+      "steps": [
+        1,
+        2,
+        3
+      ],
+      "margin": {
+        "left": -4
+      }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+[text]
+path = "C:\\new\\table.txt"
+literal = 'C:\new\table.txt'
+quotes = "say \"hi\""
+break = "one\ntwo"
+accent = "résumé"
+emoji = "🐦"
+"odd key" = "# not a comment"

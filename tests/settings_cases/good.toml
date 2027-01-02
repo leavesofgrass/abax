@@ -1,0 +1,14 @@
+# A good file
+version = 1
+
+[colors]
+name = "blue"   # a comment after a value
+bright = true
+
+[sizes]
+width = 80
+scale = 1.25
+steps = [1, 2, 3]
+
+[sizes.margin]
+left = -4

@@ -1,0 +1,14 @@
+{
+  "status": "ok",
+  "values": {
+    "text": {
+      "path": "C:\\new\\table.txt",
+      "literal": "C:\\new\\table.txt",
+      "quotes": "say \"hi\"",
+      "break": "one\ntwo",
+      "accent": "r\u00e9sum\u00e9",
+      "emoji": "\ud83d\udc26",
+      "odd key": "# not a comment"
+    }
+  }
+}

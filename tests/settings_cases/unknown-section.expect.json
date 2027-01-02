@@ -1,0 +1,14 @@
+{
+  "status": "ok",
+  "values": {
+    "colors": {
+      "name": "blue"
+    },
+    "from_elsewhere": {
+      "thing": [
+        true,
+        false
+      ]
+    }
+  }
+}
