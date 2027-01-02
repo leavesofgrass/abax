@@ -385,6 +385,11 @@ def _settings_health(add: Add) -> None:
     settings, problems = peek_settings()
     if found.status != "ok":
         return bad(problems[0])
+    if problems:
+        count = ("1 setting at its default" if len(problems) == 1
+                 else f"{len(problems)} settings at their default")
+        return add("settings", "warning",
+                   f"{path.name} reads, with {count}: {' '.join(problems)}")
     add("settings", "ok",
         f"parses, theme={settings.theme}, isolation={settings.code_isolation}")
 

@@ -166,6 +166,25 @@ def test_broken_settings_file_is_reported_not_crashed(monkeypatch, tmp_path):
     assert "Settings damaged: line 2 of settings.toml." in out
 
 
+@pytest.mark.parametrize("lines, count, sentences", [
+    ("zoom = 'big'\n", "1 setting at its default:", 'display.zoom needs a number, not "big".'),
+    ("theme = 4\nzoom = 'big'\n", "2 settings at their default:",
+     'display.theme needs text in quotes, not 4. display.zoom needs a number, not "big".'),
+])
+def test_a_wrong_value_is_a_warning(monkeypatch, tmp_path, lines, count, sentences):
+    code, out = _with_settings(monkeypatch, tmp_path, settings_toml=f"[display]\n{lines}")
+    assert code == 0
+    assert f"warning: settings, settings.toml reads, with {count} {sentences}" in out
+    assert "Summary: 1 warning: settings." in out
+
+
+def test_settings_that_are_not_utf8_are_a_problem(monkeypatch, tmp_path):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "settings.toml").write_bytes(b"a = '\xe9'\n")
+    code, out = _run(monkeypatch, tmp_path)
+    assert code != 0 and "Settings damaged: settings.toml is not UTF-8 text." in out
+
+
 def test_good_settings_and_old_damaged_copies(monkeypatch, tmp_path):
     code, out = _with_settings(
         monkeypatch, tmp_path, settings_toml="[code]\nisolation = 'off'\n",
