@@ -265,7 +265,7 @@ def test_insert_formula_highlights_referenced_cells():
         handle_key(ed, ch, ch)
     text = render_grid(ed, 80, 24)
     styles = _styles(text)
-    # galaxy is truecolor: the first two ref palette backgrounds appear.
+    # onyx is truecolor: the first two ref palette backgrounds appear.
     assert "on #1f3a5f" in styles               # A1 -> colour 0 (blue tint)
     assert "on #1d4a42" in styles               # B3 -> colour 1 (teal tint)
 

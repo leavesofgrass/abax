@@ -19,7 +19,8 @@ from .._qtcompat import (
 from ..theming import PRESETS, theme_for
 
 _NICE = {
-    "galaxy": "Galaxy (default)",
+    "onyx": "Onyx (default)",
+    "galaxy": "Galaxy",
     "dark_one": "Dark One",
     "dracula": "Dracula",
     "tokyo_night": "Tokyo Night",
@@ -40,7 +41,7 @@ class ThemeDialog(QDialog):
         self._win = window
         self.setWindowTitle("Theme")
         self.resize(300, 400)
-        self._original = getattr(window._settings, "theme", "galaxy")
+        self._original = getattr(window._settings, "theme", "onyx")
         self._names = list(PRESETS)
         self._build()
 

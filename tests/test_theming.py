@@ -29,7 +29,7 @@ def test_new_ide_themes_present():
 
 
 def test_theme_for_falls_back_to_default():
-    assert theming.theme_for("no_such_theme") == theming.Theme()
+    assert theming.theme_for("no_such_theme") is theming.PRESETS["onyx"]
     assert theming.theme_for("dracula") is theming.PRESETS["dracula"]
 
 

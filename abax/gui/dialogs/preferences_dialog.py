@@ -48,10 +48,12 @@ from .._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
+from ...tui.themes import THEMES as _TUI_THEMES
 
 # (settings key, label) for the theme pickers — order matches the Format > Theme menu.
 _THEMES = [
-    ("galaxy", "Galaxy (default)"),
+    ("onyx", "Onyx (default)"),
+    ("galaxy", "Galaxy"),
     ("dark_one", "Dark One"),
     ("dracula", "Dracula"),
     ("tokyo_night", "Tokyo Night"),
@@ -63,6 +65,12 @@ _THEMES = [
     ("crt_amber", "CRT — amber"),
     ("light", "Light"),
     ("high_contrast", "High contrast"),
+]
+
+# The terminal's own themes: some have the window's names, some are only there.
+_TUI_LABELS = [
+    (name, dict(_THEMES).get(name, name.replace("_", " ").capitalize()))
+    for name in sorted(_TUI_THEMES, key=lambda name: name != "onyx")
 ]
 
 # vim_start_mode choices — the grid's mode at launch while vim keys are on.
@@ -114,7 +122,7 @@ class PreferencesDialog(QDialog):
         self.setWindowTitle("Preferences")
         self.resize(520, 500)
         # Snapshot the live appearance we might change, so Cancel can revert it.
-        self._orig_theme = getattr(self._settings, "theme", "galaxy")
+        self._orig_theme = getattr(self._settings, "theme", "onyx")
         self._orig_zoom = float(getattr(self._settings, "zoom", 1.0) or 1.0)
         self._orig_dyslexic = bool(getattr(self._settings, "dyslexic_font", False))
         self._orig_toolbar = bool(getattr(self._settings, "show_toolbar", True))
@@ -163,7 +171,7 @@ class PreferencesDialog(QDialog):
             self._theme.addItem(label, key)
         form.addRow("GUI theme:", self._theme)
         self._tui_theme = QComboBox(text_box)
-        for key, label in _THEMES:
+        for key, label in _TUI_LABELS:
             self._tui_theme.addItem(label, key)
         form.addRow("TUI theme:", self._tui_theme)
         self._dyslexic = QCheckBox("Use the OpenDyslexic font across the UI", text_box)
@@ -358,8 +366,11 @@ class PreferencesDialog(QDialog):
     def _load(self) -> None:
         """Populate the widgets from the current settings."""
         s = self._settings
-        self._select(self._theme, getattr(s, "theme", "galaxy"))
-        self._select(self._tui_theme, getattr(s, "tui_theme", "galaxy"))
+        for box, name in ((self._theme, getattr(s, "theme", "onyx")),
+                          (self._tui_theme, getattr(s, "tui_theme", "onyx"))):
+            if box.findData(name) < 0:         # from another abax: shown, and kept
+                box.addItem(name, name)
+            self._select(box, name)
         self._dyslexic.setChecked(bool(getattr(s, "dyslexic_font", False)))
         self._zoom.setValue(float(getattr(s, "zoom", 1.0) or 1.0))
         self._show_toolbar.setChecked(bool(getattr(s, "show_toolbar", True)))

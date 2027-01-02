@@ -72,6 +72,11 @@ def grid_hit(editor, x: int, y: int, width: int, height: int) -> "tuple[int, int
 # very-purple text, so the TUI mirrors those. A theme not listed here falls back
 # to its xterm-256 role indices (still fine, just not truecolor).
 _HEX = {
+    "onyx": {                                  # light gray on black (GUI ONYX)
+        "bg": "#000000", "panel": "#0c0c0c",
+        "lcd": "#d6d6d6", "label": "#7ab4f5", "dim": "#8f8f8f",
+        "accent": "#7ab4f5", "banner": "#f2a65a", "cursor": "#7ab4f5",
+    },
     "galaxy": {
         "bg": "#1e1e2e", "panel": "#181825",   # dark violet-tinted base / bars
         "lcd": "#cdd6f4", "label": "#a78bfa", "dim": "#6c7086",
@@ -219,7 +224,7 @@ def render_grid(editor, width: int, height: int):
     from .themes import THEMES, _hex_to_256
     from ..core.reference import index_to_col
 
-    theme = THEMES.get(getattr(editor, "theme_name", "galaxy"), THEMES["galaxy"])
+    theme = THEMES.get(getattr(editor, "theme_name", "onyx"), THEMES["onyx"])
     s_label = _role_style(theme, "label")
     s_dim = _role_style(theme, "dim")
     s_lcd = _role_style(theme, "lcd")
@@ -288,7 +293,7 @@ def render_overlay(editor, width: int, height: int):
 
     from .themes import THEMES
 
-    theme = THEMES.get(getattr(editor, "theme_name", "galaxy"), THEMES["galaxy"])
+    theme = THEMES.get(getattr(editor, "theme_name", "onyx"), THEMES["onyx"])
     s_banner = _role_style(theme, "banner") + " bold"
     s_sel = _role_style(theme, "accent") + " reverse"
     s_lcd = _role_style(theme, "lcd")
@@ -729,15 +734,15 @@ try:
 
         def _apply_theme_surface(self) -> None:
             """Paint the screen, grid base, and docked bars from the active theme
-            (so galaxy reads as purple-on-black, not white). Re-applied only when
+            (so onyx reads as gray-on-black, not white). Re-applied only when
             the theme actually changes, so it costs nothing per keystroke."""
             from .themes import THEMES
 
-            name = getattr(self.editor, "theme_name", "galaxy")
+            name = getattr(self.editor, "theme_name", "onyx")
             if name == self._styled_theme:
                 return
             self._styled_theme = name
-            surface = theme_surface(THEMES.get(name, THEMES["galaxy"]))
+            surface = theme_surface(THEMES.get(name, THEMES["onyx"]))
             if surface is None:
                 return
             self.screen.styles.background = surface["bg"]

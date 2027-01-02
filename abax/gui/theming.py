@@ -26,16 +26,33 @@ class Theme:
     success: str = "#a6e3a1"
     warning: str = "#f9e2af"
     error: str = "#f38ba8"
+    # Selected cells, text and menu items; empty means the accent, with the
+    # text color unchanged.
+    selection_bg: str = ""
+    selection_fg: str = ""
 
     def tokens(self) -> dict:
         """Token dict for QSS ``format()`` — drives both surfaces."""
-        return {f.name: getattr(self, f.name) for f in fields(self)}
+        found = {f.name: getattr(self, f.name) for f in fields(self)}
+        found["selection_bg"] = self.selection_bg or self.accent
+        found["selection_fg"] = self.selection_fg or self.fg_primary
+        return found
 
     def q_color(self, attr: str):
         from ._qtcompat import QColor
 
         return QColor(getattr(self, attr))
 
+
+# The default. Light gray on true black, with no white and no dark letters on a
+# bright block: a selection is a dark blue the text is still read on.
+ONYX = Theme(
+    bg_primary="#000000", bg_secondary="#0c0c0c", bg_tertiary="#1a1a1a",
+    fg_primary="#d6d6d6", fg_secondary="#8f8f8f", accent="#7ab4f5",
+    # Blue and orange, told apart without seeing red from green.
+    border="#5a5a5a", success="#7ab4f5", warning="#f2a65a", error="#ff9a8c",
+    selection_bg="#1c3554", selection_fg="#d6d6d6",
+)
 
 # A couple of named presets that match the QSS files in themes/.
 LIGHT = Theme(
@@ -122,6 +139,7 @@ MONOKAI = Theme(  # classic Sublime/TextMate Monokai
 )
 
 PRESETS = {
+    "onyx": ONYX,
     "galaxy": Theme(),
     "light": LIGHT,
     "high_contrast": HIGH_CONTRAST,
@@ -138,11 +156,14 @@ PRESETS = {
 
 
 def theme_for(name: str) -> Theme:
-    return PRESETS.get(name, Theme())
+    return PRESETS.get(name, ONYX)
 
 
 def _read_qss(name: str) -> str:
     """Read a bundled ``.qss`` theme, working from source AND from the .pyz.
+
+    A theme without a file of its own, Onyx too, is ``galaxy.qss`` filled with
+    its own colors.
 
     Uses ``importlib.resources`` so the stylesheet loads whether it lives on the
     filesystem or inside the zipapp archive (a plain ``Path.read_text`` fails on a
@@ -158,7 +179,12 @@ def _read_qss(name: str) -> str:
 
 
 def apply_theme(app, name: str, tokens: dict, extra_qss: str = "") -> None:
-    app.setStyleSheet(_read_qss(name).format(**tokens) + extra_qss)
+    text = _read_qss(name).format(**tokens)
+    if theme_for(name).selection_fg:
+        # The shared file leaves selected text in a field to the system palette,
+        # which was chosen for the accent, not for this theme's own selection.
+        text += f"\nQLineEdit {{ selection-color: {tokens['selection_fg']}; }}\n"
+    app.setStyleSheet(text + extra_qss)
 
 
 def from_obsidian_css(css: str) -> Theme:

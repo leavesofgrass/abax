@@ -473,6 +473,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         self._act(m_view, "Toggle &OpenDyslexic font", self.toggle_dyslexic_font)
         m_theme = m_view.addMenu("&Theme")
         for label, key in [
+            ("Onyx (default)", "onyx"),
             ("Galaxy", "galaxy"), ("Dark One", "dark_one"),
             ("Dracula", "dracula"), ("Tokyo Night", "tokyo_night"),
             ("Gruvbox Dark", "gruvbox_dark"), ("Monokai", "monokai"),

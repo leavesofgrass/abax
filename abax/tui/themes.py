@@ -17,8 +17,16 @@ class TuiTheme:
 
 THEMES = {
     "mono": TuiTheme("mono", {}),  # attribute-only
+    "onyx": TuiTheme(
+        # The default: light gray on black, blue headers, orange titles.
+        "onyx",
+        {
+            "lcd": (252, 7), "frame": (240, 7), "label": (111, 6), "dim": (245, 7),
+            "accent": (111, 6), "banner": (215, 3), "cursor": (111, 6),
+        },
+    ),
     "galaxy": TuiTheme(
-        # Purple-on-black (the default). Brighter violets than the old "obsidian"
+        # Purple-on-black. Brighter violets than the old "obsidian"
         # so the theme is clearly visible on a dark terminal, not a near-white wash.
         "galaxy",
         {
