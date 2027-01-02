@@ -443,7 +443,8 @@ package, zipapp, or frozen binary), Python version and platform, the
 optional-dependency matrix (what's installed vs. available), the active
 **code-isolation** level and which sandbox confinement is selected/available,
 the runtime directories (config / data / cache / log) and whether each is
-writable, and whether `settings.toml` parses. It also lists any kept copies of a
+writable, and whether `settings.toml` parses. A setting with a value of the wrong
+kind is a warning. It also lists any kept copies of a
 damaged settings file. It only looks: it does not convert or repair settings. It
 never installs anything and
 never crashes when a confinement or directory is unavailable — a quick first

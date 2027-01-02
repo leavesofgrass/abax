@@ -43,6 +43,9 @@ manager fix.
   keeps a copy, says what is wrong, and does not save over the file.
 - A button added in the file manager is saved at once.
 - Two open windows no longer undo each other's settings changes.
+- Preferences lists all four code isolation levels. A saved "restricted" was
+  turned off when you chose OK.
+- A very large autosave interval no longer stops the window from opening.
 
 ## [0.1.21] — 2026-12-31
 

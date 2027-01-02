@@ -8,7 +8,7 @@ Settings are stored as TOML in `settings.toml`, in abax's config directory (see 
 
 - The file holds only the settings that differ from the defaults. A new file may hold little more than the version number.
 - A save changes only the lines of the settings that changed. Your comments, and settings this version of abax does not know, are kept.
-- A value of the wrong kind is reported, and the default is used for that setting.
+- A value of the wrong kind is reported, and the default is used for that setting. Its line stays in the file, and is reported at each start, until you correct or remove it, or choose a value other than the default.
 - If the file is missing, abax uses the defaults. Removing a line returns that setting to its default.
 
 The settings schema is versioned, and an older file is upgraded when it is read.
@@ -40,7 +40,7 @@ interval_secs = 60
 buttons = [{label = "Git status", command = "git status"}]
 ```
 
-Write a list, such as `buttons` or `recent_files`, on one line. abax reads a value that runs over several lines, but cannot change it.
+Write a list, such as `buttons` or `recent_files`, on one line. abax reads a value that runs over several lines, but cannot change it. It says so, and saves your other changes.
 
 ### Settings fields
 
@@ -117,7 +117,7 @@ The headings below are the sections of the file. `schema_version` sits at the to
 | Name | Default | Meaning |
 |------|---------|---------|
 | `enabled` | `true` | Whether the GUI periodically saves the settings. |
-| `interval_secs` | `30` | Seconds between those saves (when enabled). |
+| `interval_secs` | `30` | Seconds between those saves (when enabled). More than a day counts as a day. |
 
 #### Section `[session]`
 
@@ -146,7 +146,7 @@ You can edit `settings.toml` by hand while abax is closed, but you rarely need t
 
 ### A damaged settings file
 
-If `settings.toml` is damaged, abax says so and names the line when it can. It keeps a copy as `settings.toml.bad`. It uses the defaults and does not save over your file, so your changes are not saved until you act.
+If `settings.toml` is damaged, abax says so and names the line when it can. A file that is not UTF-8 text counts as damaged too. abax keeps a copy as `settings.toml.bad`. It then uses the defaults and does not save over your file, so your changes are not saved until you act.
 
 You have two choices:
 
@@ -157,7 +157,7 @@ In the window, what you changed since starting is saved into the new file. In th
 
 If the file cannot be opened at all, abax uses the defaults, saves nothing and leaves the file alone.
 
-`abax doctor` checks the settings file and counts the damaged copies. It only looks; it changes nothing.
+`abax doctor` checks the settings file, warns about values of the wrong kind, and lists the damaged copies. It only looks; it changes nothing.
 
 ### Moving from `settings.json`
 
