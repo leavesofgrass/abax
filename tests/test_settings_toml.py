@@ -189,6 +189,63 @@ def test_a_settings_object_built_in_code_makes_the_file_agree(path):
     assert "font_size = 12" in text and "# from another program" in text
 
 
+def test_a_value_changed_saved_and_changed_back(path):
+    save_settings(Settings(zoom=1.5), path)
+    settings = load_settings(path)
+    settings.zoom = 2.0
+    save_settings(settings, path)
+    settings.zoom = 1.5
+    save_settings(settings, path)
+    assert load_settings(path).zoom == 1.5
+
+
+def test_a_file_that_is_gone_is_written_whole(path):
+    """Not only what changed since the load: the file has nothing of the rest."""
+    save_settings(Settings(theme="nord", recent_files=["a", "b"],
+                           window_geometry={"x": 1, "y": 2}), path)
+    settings = load_settings(path)
+    path.replace(path.with_name("moved-away"))
+    settings.zoom = 2.0
+    assert save_settings(settings, path) == []
+    assert load_settings(path) == settings == Settings(
+        theme="nord", recent_files=["a", "b"], window_geometry={"x": 1, "y": 2}, zoom=2.0)
+
+
+REFUSED = "Settings not saved: settings.toml has a line abax cannot change safely. "
+
+
+@pytest.mark.parametrize("text, name", [
+    ("[session]\nrecent_files = [\n  'a',\n  'b',\n]\n", "session.recent_files"),
+    ("[[file_manager.buttons]]\nlabel = 'L'\ncommand = 'c'\n", "file_manager.buttons")],
+    ids=["recent-over-lines", "buttons-as-tables"])
+@pytest.mark.parametrize("loaded", [True, False])
+def test_one_line_that_cannot_change_does_not_stop_the_others(path, text, name, loaded):
+    _write(path, text)
+    settings = load_settings(path) if loaded else Settings()
+    settings.recent_files = ["new"]
+    settings.fm_buttons = [{"label": "N", "command": "n"}]
+    settings.theme = "nord"
+    for _ in range(2):                         # it is tried, and said, again
+        (sentence,) = save_settings(settings, path)
+        assert sentence.startswith(f"{REFUSED}{name} ")
+        assert load_settings(path).theme == "nord"
+        assert text in path.read_bytes().decode()
+    _write(path, "")                           # once the line is out of the way
+    assert save_settings(settings, path) == []
+    assert name.split(".")[1] in path.read_text(encoding="utf-8")
+
+
+def test_a_refused_window_number_is_the_only_one_tried_again(path):
+    _write(path, "[gui.window]\nx = \"\"\"\n1\"\"\"\ny = 2\n")
+    settings = load_settings(path)
+    settings.window_geometry = {"x": 5, "y": 6}
+    assert save_settings(settings, path)[0].startswith(f"{REFUSED}gui.window.x ")
+    assert load_settings(path).window_geometry == {"y": 6}
+    settings.window_geometry = {"x": 5, "y": 2}        # back to what the load found
+    assert save_settings(settings, path)[0].startswith(REFUSED)
+    assert load_settings(path).window_geometry == {"y": 2}
+
+
 def test_a_line_that_cannot_be_changed_safely(path):
     text = "[session]\nrecent_files = [\n  'a',\n]\n"
     settings = load_settings(_write(path, text))
@@ -220,10 +277,44 @@ def test_a_failed_write_says_so_and_can_be_tried_again(path, monkeypatch):
 
 def test_text_that_cannot_be_written(path):
     settings = load_settings(path)
-    settings.recent_files = ["\udc80.abax"]
+    settings.last_cell = "\udc80"
     assert save_settings(settings, path) == [
         "Settings not saved: a value holds text that cannot be written."]
     assert not path.exists()
+
+
+@pytest.mark.parametrize("names, said", [
+    (["/home/a/\udc80.abax"], "1 recent file name"),
+    (["\udc80", "good.abax", "\udcff"], "2 recent file names")])
+def test_a_file_name_that_is_not_text_is_left_out_alone(path, names, said):
+    settings = load_settings(path)
+    settings.recent_files = list(names)
+    settings.theme = "nord"
+    assert save_settings(settings, path) == [
+        f"Settings not saved in full: {said} cannot be written."]
+    assert load_settings(path) == Settings(
+        theme="nord", recent_files=[name for name in names if name == "good.abax"])
+    assert settings.recent_files == names
+
+
+def test_a_file_locked_only_at_save_time_is_left_alone(path, monkeypatch):
+    save_settings(Settings(theme="nord"), path)
+    before = path.read_bytes()
+    settings = load_settings(path)
+    settings.zoom = 2.0
+    with monkeypatch.context() as patch:
+        def refuse(name, mode="r", **kwargs):
+            if "w" in mode:
+                return open(name, mode, **kwargs)
+            raise PermissionError("in use")
+
+        patch.setattr(settingsfile, "open", refuse, raising=False)
+        patch.setattr(settingsfile.time, "sleep", lambda _s: None)
+        said = save_settings(settings, path)
+    assert said == ["Settings not saved: settings.toml could not be opened."]
+    assert path.read_bytes() == before
+    assert save_settings(settings, path) == []
+    assert load_settings(path) == Settings(theme="nord", zoom=2.0)
 
 
 def test_a_file_damaged_since_the_load(path):
@@ -241,6 +332,8 @@ def test_a_file_damaged_since_the_load(path):
 # --- a damaged file ----------------------------------------------------------
 
 DAMAGED = "[display]\ntheme = 'nord'\nzoom = = 2\n"
+STARTED = ("Settings started fresh. "
+           "The damaged file is kept as settings.toml.bad.")
 
 
 def test_a_damaged_file_is_copied_and_never_touched(path, tmp_path):
@@ -266,6 +359,64 @@ def test_damage_without_a_line_number_or_a_copy(path, monkeypatch):
         "Settings damaged: settings.toml. No copy could be made. Defaults are in use")
 
 
+@pytest.mark.parametrize("number", ["1" * 5000, "0x" + "f" * 6000], ids=["digits", "hex"])
+def test_a_number_without_end_never_stops_the_start(path, number):
+    before = _write(path, f"[display]\nzoom = {number}\n").read_bytes()
+    settings, report = load_settings_report(path)
+    assert settings == Settings() and report.blocked
+    assert report.errors == [
+        "Settings damaged: settings.toml. A copy is kept as settings.toml.bad. "
+        "Defaults are in use and changes are not saved. "
+        "To start over, use Start fresh settings."]
+    assert path.with_name("settings.toml.bad").read_bytes() == before
+    assert peek_settings(path) == (Settings(), ["Settings damaged: settings.toml."])
+
+
+def test_sections_too_deep_to_walk_never_stop_the_start(path):
+    """tomllib reads them; walking or copying them afterwards would run out of depth."""
+    for depth in (300, 480, 700, 900, 1000, 1200, 1500, 2000, 3000):
+        _write(path, f"[{'.'.join('a' * depth)}]\nb = 1\n")
+        settings, _report = load_settings_report(path)
+        assert settings == Settings()
+        settings.theme = "nord"
+        save_settings(settings, path)
+        peek_settings(path)
+
+
+@pytest.mark.parametrize("value", [
+    "[" * 300 + "]" * 300, "2024-01-02", "{a = 1}", "99999999999999999999"],
+    ids=["deep", "date", "table", "big"])
+def test_an_odd_value_never_stops_the_start(path, value):
+    _write(path, f"[session]\nlast_cell = {value}\n")
+    settings, report = load_settings_report(path)
+    assert settings == Settings() and not report.blocked and len(report.errors) == 1
+    settings.theme = "nord"
+    assert save_settings(settings, path) == [] and load_settings(path).theme == "nord"
+
+
+def test_a_long_wrong_value_is_cut_short(path):
+    _write(path, f"[display]\nzoom = '{'x' * 60}'\ntheme = {'7' * 40}\n")
+    assert load_settings_report(path)[1].errors == [
+        f"display.theme needs text in quotes, not {'7' * 40}.",
+        f"display.zoom needs a number, not \"{'x' * 39}...."]
+
+
+def test_a_file_that_is_not_utf8_is_damaged(path):
+    data = "[display]\ntheme = 'caf\u00e9'\n".encode("latin-1")
+    path.write_bytes(data)
+    settings, report = load_settings_report(path)
+    assert report.blocked and report.errors == [
+        "Settings damaged: settings.toml is not UTF-8 text. A copy is kept as "
+        "settings.toml.bad. Defaults are in use and changes are not saved. "
+        "To start over, use Start fresh settings."]
+    settings.zoom = 2.0
+    assert save_settings(settings, path) == ["Settings not saved: settings.toml is damaged."]
+    assert path.read_bytes() == data
+    assert start_fresh(settings, path) == (True, STARTED)
+    assert path.with_name("settings.toml.bad").read_bytes() == data
+    assert save_settings(settings, path) == [] and load_settings(path).zoom == 2.0
+
+
 def test_a_repaired_file_saves_again(path):
     load_settings(_write(path, DAMAGED))
     settings = load_settings(_write(path, "[display]\ntheme = 'nord'\n"))
@@ -281,6 +432,7 @@ def test_an_unreadable_file_is_left_alone(path, tmp_path, monkeypatch):
         raise PermissionError("in use")
 
     monkeypatch.setattr(settingsfile, "open", refuse, raising=False)
+    monkeypatch.setattr(settingsfile.time, "sleep", lambda _s: None)
     settings, report = load_settings_report(path)
     assert report.errors == ["Settings not read: settings.toml could not be opened. "
                              "Defaults are in use and changes are not saved."]
@@ -292,9 +444,6 @@ def test_an_unreadable_file_is_left_alone(path, tmp_path, monkeypatch):
 
 
 # --- starting fresh ----------------------------------------------------------
-
-STARTED = ("Settings started fresh. "
-           "The damaged file is kept as settings.toml.bad.")
 
 
 @pytest.mark.parametrize("keep", [True, False])

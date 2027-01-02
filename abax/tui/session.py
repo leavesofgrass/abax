@@ -24,7 +24,7 @@ def build_session(file: str | None = None, registry=None, *, announce_deps: bool
     from ..engine.document import Document
     from ..settings import load_settings_report, save_settings
 
-    settings, report = load_settings_report()
+    settings, report = load_settings_report(start_over=":settings-fresh")
     messages = [*report.errors, *report.notes]
 
     # First run: point the user at their choices instead of silently installing.

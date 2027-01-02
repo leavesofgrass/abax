@@ -267,13 +267,33 @@ _WANTED = {"bool": "true or false", "int": "a whole number", "float": "a number"
            "text": "text in quotes"}
 
 
+_LONGEST_SHOWN = 40
+
+
 def _shown(value) -> str:
     if value is None:
         return "null"                          # settings.json may hold one
     try:
-        return settingsfile.format_value(value)
-    except ValueError:                         # a date, say
-        return str(value)
+        text = settingsfile.format_value(value)
+    except (ValueError, RecursionError):       # a date, say, or lists in lists
+        try:
+            text = str(value)
+        except (ValueError, RecursionError):
+            text = "a value too long to show"
+    return text if len(text) <= _LONGEST_SHOWN else f"{text[:_LONGEST_SHOWN]}..."
+
+
+def _can_be_written(text) -> bool:
+    """False for a file name whose bytes are not text, which Linux allows."""
+    try:
+        str(text).encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _entries(number: int) -> str:
+    return f"{number} {'entry' if number == 1 else 'entries'}"
 
 
 def _check_plain(where: str, kind: str, value, say):
@@ -305,7 +325,7 @@ def _check_buttons(where: str, value, say):
             if isinstance(entry, dict) and isinstance(entry.get("label"), str)
             and isinstance(entry.get("command"), str)]
     if left := len(value) - len(good):
-        say(f"{where}: {left} {'entry' if left == 1 else 'entries'} left out.")
+        say(f"{where}: {_entries(left)} left out.")
     return good
 
 
@@ -315,10 +335,13 @@ def _check(name: str, value, say):
     if place.kind == "buttons":
         return _check_buttons(where, value, say)
     if place.kind == "texts":
-        if isinstance(value, list) and all(isinstance(item, str) for item in value):
-            return value
-        say(f"{where} needs a list of text.")
-        return _WRONG
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            say(f"{where} needs a list of text.")
+            return _WRONG
+        good = [item for item in value if _can_be_written(item)]
+        if left := len(value) - len(good):
+            say(f"{where}: {_entries(left)} left out.")
+        return good
     if place.kind == "window":
         if not isinstance(value, dict):
             say(f"{where} needs x, y, w and h.")
@@ -385,22 +408,46 @@ def _remember(settings, like: "Settings | None" = None) -> None:
     settings._saved = _values(settings if like is None else like)
 
 
-def _changes(settings) -> dict:
+def _remember_all_but(settings, refused) -> None:
+    """Note what the file says after a save that could not change ``refused``.
+
+    Those keep the note they had, or none, so the next save tries them again.
+    """
+    before = getattr(settings, "_saved", None) or {}
+    _remember(settings)
+    saved = settings._saved
+    for section, key in refused:
+        name = _NAMES.get((*section, key))
+        if name is not None:
+            saved.pop(name, None)
+            if name in before:
+                saved[name] = before[name]
+            continue
+        name = _NAMES[section]                 # one number of the window's place
+        was = (before[name] or {}).get(key) if name in before else _NOT_KNOWN
+        saved[name] = {**(saved[name] or {}), key: was}
+
+
+_NOT_KNOWN = object()      # noted for a value that differs from whatever it is now
+
+
+def _changes(settings, saved: "dict | None") -> dict:
     """What a save must do: a place in the file, and its new value or ``REMOVE``.
 
-    A Settings built in code was never loaded, so all of it counts as changed.
+    ``saved`` is the note of what the file says. With none, as for a Settings
+    built in code or a file that is gone, all of it counts as changed.
     """
-    saved = getattr(settings, "_saved", None)
     defaults = Settings()
     changes: dict = {}
     for name, now in _values(settings).items():
         place = TABLE[name]
-        if saved is not None and saved[name] == now:
+        known = saved is not None and name in saved
+        if known and saved[name] == now:
             continue
         if place.kind == "window":
-            now, before = now or {}, (saved or {}).get(name) or {}
+            now, before = now or {}, (saved[name] or {}) if known else {}
             for key in _WINDOW_KEYS:
-                if saved is None or now.get(key) != before.get(key):
+                if not known or now.get(key) != before.get(key):
                     changes[place.path, key] = now.get(key, REMOVE)
             continue
         if now is None or now == getattr(defaults, name):
@@ -457,6 +504,8 @@ def _problem(path: Path, found) -> str:
     """The first sentence about a file that cannot be used."""
     if found.status == "unreadable":
         return f"Settings not read: {path.name} could not be opened."
+    if found.reason == settingsfile.NOT_UTF8:
+        return f"Settings damaged: {path.name} is {found.reason}."
     line = f"line {found.line} of " if found.line else ""
     return f"Settings damaged: {line}{path.name}."
 
@@ -490,7 +539,7 @@ def _from_toml(values: dict, name: str, report: Report) -> Settings:
     return settings
 
 
-def _load_toml(path: Path) -> "tuple[Settings, Report]":
+def _load_toml(path: Path, start_over: str) -> "tuple[Settings, Report]":
     _blocks.pop(_resolved(path), None)
     found, report = settingsfile.read(path), Report()
     if found.status == "ok":
@@ -498,7 +547,7 @@ def _load_toml(path: Path) -> "tuple[Settings, Report]":
     if found.status == "damaged":
         report.errors.append(
             f"{_problem(path, found)} {_copy_sentence(path)} Defaults are in use and "
-            "changes are not saved. To start over, use Start fresh settings.")
+            f"changes are not saved. To start over, use {start_over}.")
         _block(path, "damaged", f"Settings not saved: {path.name} is damaged.")
     elif found.status == "unreadable":
         report.errors.append(f"{_problem(path, found)} "
@@ -510,19 +559,22 @@ def _load_toml(path: Path) -> "tuple[Settings, Report]":
     return settings, report
 
 
-def load_settings_report(path=None) -> "tuple[Settings, Report]":
+def load_settings_report(path=None, start_over: str = "Start fresh settings"
+                         ) -> "tuple[Settings, Report]":
     """The settings, and what there is to say about them. Never raises.
 
     With no path it is the user's own file, and an old ``settings.json`` is
-    converted. A path is always TOML and nothing is converted.
+    converted. A path is always TOML and nothing is converted. ``start_over`` is
+    what the caller's screen calls the command that replaces a damaged file.
     """
     if path is not None:
-        return _load_toml(Path(path))
+        return _load_toml(Path(path), start_over)
     target = settings_path()
     source = target.with_name("settings.json")
-    if not os.path.exists(target) and os.path.exists(source):
+    # Read, not only looked for: a file that is there is never converted over.
+    if os.path.exists(source) and settingsfile.read(target).status == "missing":
         return convert_json(source, target)
-    return _load_toml(target)
+    return _load_toml(target, start_over)
 
 
 def load_settings(path=None) -> Settings:
@@ -563,7 +615,7 @@ def convert_json(json_path, toml_path) -> "tuple[Settings, Report]":
     _remember(settings)
     if status == "ok":
         tree: dict = {}
-        for (section, key), value in _changes(Settings(**_values(settings))).items():
+        for (section, key), value in _changes(settings, None).items():
             if value is not REMOVE:
                 table = tree
                 for part in section:
@@ -606,7 +658,8 @@ def peek_settings(path=None) -> "tuple[Settings, list[str]]":
     """
     target = settings_path() if path is None else Path(path)
     source, report = target.with_name("settings.json"), Report()
-    if path is None and not os.path.exists(target) and os.path.exists(source):
+    found = settingsfile.read(target)
+    if path is None and found.status == "missing" and os.path.exists(source):
         status, flat = read_json(source)
         if status != "ok":
             report.errors.append({
@@ -614,7 +667,6 @@ def peek_settings(path=None) -> "tuple[Settings, list[str]]":
                 "damaged": f"Settings damaged: {source.name}.",
                 "version": f"{source.name} has a version abax cannot read."}[status])
         return _build(flat or {}, report.errors.append), report.errors
-    found = settingsfile.read(target)
     if found.status in ("damaged", "unreadable"):
         report.errors.append(_problem(target, found))
     return _from_toml(found.values, target.name, report), report.errors
@@ -623,16 +675,47 @@ def peek_settings(path=None) -> "tuple[Settings, list[str]]":
 # --- saving ------------------------------------------------------------------
 
 
+def _leave_out_names(changes: dict) -> "list[str]":
+    """Take file names that cannot be written out of ``changes``, and say so."""
+    place = TABLE["recent_files"]
+    where = place.path[:-1], place.key
+    names = changes.get(where)
+    if not isinstance(names, list):
+        return []
+    good = [name for name in names if _can_be_written(name)]
+    left = len(names) - len(good)
+    if not left:
+        return []
+    changes[where] = good or REMOVE
+    return [f"Settings not saved in full: {left} recent file name{'s' * (left > 1)} "
+            "cannot be written."]
+
+
+def _edit(text: str, changes: dict) -> "tuple[str, dict]":
+    """``text`` with the changes it allows, and why it refused each of the others."""
+    try:
+        return settingsfile.edit(text, changes), {}
+    except settingsfile.EditRefused:
+        refused = {}
+    for place, value in changes.items():
+        try:
+            text = settingsfile.edit(text, {place: value})
+        except settingsfile.EditRefused as exc:
+            refused[place] = str(exc)
+    return text, refused
+
+
 def save_settings(settings, path=None) -> "list[str]":
     """Save what changed since the load. Never raises.
 
     Returns the problems as sentences to show: none when it worked, or when
-    there was nothing to save.
+    there was nothing to save. One line that cannot be changed, or one file name
+    that cannot be written, does not stop the rest.
     """
     target = settings_path() if path is None else Path(path)
     failed = f"Settings not saved: {target.name}"
     try:
-        changes = _changes(settings)
+        changes = _changes(settings, getattr(settings, "_saved", None))
         if not changes:
             return []
         if block := _blocks.get(_resolved(target)):
@@ -644,24 +727,28 @@ def save_settings(settings, path=None) -> "list[str]":
             return [f"{failed} is damaged."]
         if found.status == "unreadable":
             return [f"{failed} could not be opened."]
-        text = _fresh_text()
+        if found.status == "missing":          # it has nothing yet, so it gets it all
+            text, changes = _fresh_text(), _changes(settings, None)
+        problems = _leave_out_names(changes)
         if found.status == "ok":
             text = found.text
             version = found.values.get("schema_version", 0)
             if isinstance(version, int) and not isinstance(version, bool) \
                     and version < SCHEMA_VERSION:
                 changes = {_VERSION: SCHEMA_VERSION, **changes}
-        new = settingsfile.edit(text, changes)
+        new, refused = _edit(text, changes)
+        if changes.keys() <= {*refused, _VERSION}:
+            new = text                         # nothing but the version: leave it alone
         if new != found.text or found.status == "missing":
             os.makedirs(target.parent, exist_ok=True)
             settingsfile.write_atomic(target, new)
-        _remember(settings)
-        return []
-    except settingsfile.EditRefused as exc:
-        return [f"{failed} has a line abax cannot change safely. {exc}"]
+        _remember_all_but(settings, refused)
+        for why in refused.values():           # the first is enough to act on
+            return [f"{failed} has a line abax cannot change safely. {why}", *problems]
+        return problems
     except OSError:
         return [f"{failed} could not be written."]
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return ["Settings not saved: a value holds text that cannot be written."]
 
 

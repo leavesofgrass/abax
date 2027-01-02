@@ -103,6 +103,29 @@ def test_a_wrong_value_is_named_as_in_the_new_file(folder):
     assert _toml(folder) == {"schema_version": SCHEMA_VERSION, "display": {"theme": "nord"}}
 
 
+@pytest.mark.parametrize("names, said", [
+    (["\udc80", "good.abax"], "1 entry"), (["\udc80", "\udcff", "good.abax"], "2 entries")])
+def test_a_file_name_that_is_not_text_does_not_stop_the_conversion(folder, names, said):
+    before = json.dumps({"schema_version": 11, "theme": "nord", "recent_files": names}).encode()
+    (folder / "settings.json").write_bytes(before)
+    settings, report = load_settings_report()
+    assert settings == load_settings() == Settings(theme="nord", recent_files=["good.abax"])
+    assert report.errors == [f"session.recent_files: {said} left out."]
+    assert report.notes == [MOVED] and not report.blocked
+    assert (folder / "settings.json").read_bytes() == before
+
+
+def test_a_toml_that_is_there_is_never_converted_over(folder, monkeypatch):
+    """Windows can hide a file for a moment while another program replaces it."""
+    _json(folder, theme="dracula")
+    save_settings(Settings(theme="nord"), folder / "settings.toml")
+    real = settings_module.os.path.exists
+    monkeypatch.setattr(settings_module.os.path, "exists",
+                        lambda path: real(path) and not str(path).endswith(".toml"))
+    assert load_settings().theme == "nord"
+    assert _toml(folder)["display"] == {"theme": "nord"}
+
+
 @pytest.mark.parametrize("data", [b"", b"{ not", b"[1]", b"null", b'{"theme": "\xf8"}'])
 def test_a_damaged_json_is_copied_and_saving_goes_on(folder, data):
     (folder / "settings.json").write_bytes(data)
@@ -242,7 +265,9 @@ def test_the_terminal_keeps_the_init_error_after_it(folder, session, monkeypatch
 def test_a_damaged_file_stops_the_first_run_writes(folder, session):
     (folder / "settings.toml").write_bytes(DAMAGED)
     message = session().message
-    assert message.startswith("Settings damaged: line 2 of settings.toml. ")
+    assert message.startswith(
+        "Settings damaged: line 2 of settings.toml. A copy is kept as settings.toml.bad. "
+        "Defaults are in use and changes are not saved. To start over, use :settings-fresh.")
     assert (folder / "settings.toml").read_bytes() == DAMAGED
 
 
