@@ -54,10 +54,10 @@ def run_gui(file: str | None = None, registry=None) -> int:
 
     from ._qtcompat import QApplication
     from .main_window import MainWindow
-    from ..settings import load_settings, save_settings
+    from ..settings import load_settings_report, save_settings
     from ..state import StateManager
 
-    settings = load_settings(rt.CONFIG_DIR / "settings.json")
+    settings, report = load_settings_report()
     state = StateManager.load(rt.DATA_DIR / "state.json")
 
     # Optional dependencies are fetched on demand (best-effort, background). On the
@@ -82,7 +82,7 @@ def run_gui(file: str | None = None, registry=None) -> int:
             return
         log.critical("Uncaught exception", exc_info=(exc_type, exc_value, exc_tb))
         try:
-            save_settings(settings, rt.CONFIG_DIR / "settings.json")
+            save_settings(settings)
             state.flush()
         except Exception:
             pass
@@ -92,7 +92,7 @@ def run_gui(file: str | None = None, registry=None) -> int:
 
     app = QApplication(sys.argv)
     app.setApplicationName("abax")
-    window = MainWindow(settings, state, registry)
+    window = MainWindow(settings, state, registry, report)
     if file:
         window.open_document(file)
     window.show()
@@ -106,6 +106,6 @@ def run_gui(file: str | None = None, registry=None) -> int:
     try:
         rc = app.exec()
     finally:
-        save_settings(settings, rt.CONFIG_DIR / "settings.json")
+        save_settings(settings)
         state.flush()
     return rc

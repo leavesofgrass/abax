@@ -6,7 +6,7 @@ installed package), the Python/platform it's running on, which optional
 dependencies are present
 (and what each falls back to without them), the code-isolation level and which
 OS sandbox confinement is selected/available, the runtime directories and
-whether each is writable, and whether ``settings.json`` parses.
+whether each is writable, and whether ``settings.toml`` parses.
 
 The one hard rule: **it must never crash.** Every probe is wrapped, and the
 sandbox escape probe runs against a throwaway temp dir (never the user's real
@@ -209,10 +209,9 @@ def _read_isolation_level() -> str:
     """The active ``code_isolation`` level from settings, defaulting to the same
     ``"isolated"`` the app uses when the setting is absent or unreadable."""
     try:
-        from .settings import load_settings
+        from .settings import peek_settings
 
-        s = load_settings(rt.CONFIG_DIR / "settings.json")
-        return getattr(s, "code_isolation", "isolated")
+        return peek_settings()[0].code_isolation
     except Exception:
         _log.debug("the isolation level cannot be read", exc_info=True)
         return "isolated"
@@ -351,41 +350,43 @@ def _runtime_directories(add: Add) -> None:
 
 
 def _settings_health(add: Add) -> None:
-    """Whether ``settings.json`` exists and parses. A file that exists but cannot
-    be read is a problem; an absent one is fine (the app writes defaults on first
-    run)."""
-    path = rt.CONFIG_DIR / "settings.json"
-    add("file", detail=path)
+    """Whether ``settings.toml`` exists and parses. A file that exists but cannot
+    be read is a problem; an absent one is fine, since the defaults need no file.
+
+    Only looks: a ``settings.json`` from an older abax is left for the next start
+    to convert, and a damaged file for it to copy."""
+    from . import settingsfile
+    from .settings import peek_settings, read_json, settings_path
+
+    path = settings_path()
+    old = path.with_name("settings.json")
+    found = settingsfile.read(path)
+    use_old = found.status == "missing" and old.exists()
+    add("file", detail=old if use_old else path)
+    kept = [item.name for file in (path, old) for item in settingsfile.copies(file)]
+    if kept:
+        add("damaged copies", detail=", ".join(kept))
 
     def bad(detail: str) -> None:
         add("settings", "problem", detail, problem=True)
 
-    try:
-        exists = path.exists()
-    except OSError as exc:
-        return bad(f"cannot be checked, {exc.__class__.__name__}")
-    if not exists:
-        return add("settings", "ok", "absent, defaults will be written on first run")
-    # Parse the raw JSON directly so we detect corruption even under the msgspec
-    # backend (whose loader silently falls back to defaults on a bad file).
-    try:
-        raw = path.read_bytes()
-    except OSError as exc:
-        return bad(f"unreadable, {exc.__class__.__name__}")
-    try:
-        json.loads(raw.decode("utf-8"))
-    except Exception as exc:  # noqa: BLE001 - JSON/Unicode/anything = corrupt
-        return bad(f"present but does not parse, {exc.__class__.__name__}")
-    # It is valid JSON; confirm the typed loader accepts it too.
-    try:
-        from .settings import load_settings
-
-        s = load_settings(path)
-        level = getattr(s, "code_isolation", "?")
-        theme = getattr(s, "theme", "?")
-        add("settings", "ok", f"parses, theme={theme}, isolation={level}")
-    except Exception as exc:  # noqa: BLE001
-        bad(f"JSON valid but load_settings failed: {exc!r}")
+    if use_old:
+        status, _values = read_json(old)
+        if status == "ok":
+            return add("settings", "ok",
+                       "settings.json found; it will be converted at the next start.")
+        return bad({
+            "damaged": "settings.json is damaged. abax will keep a copy and use "
+                       "defaults at the next start.",
+            "unreadable": "settings.json could not be opened.",
+            "version": "settings.json has a version abax cannot read."}[status])
+    if found.status == "missing":
+        return add("settings", "ok", "absent, defaults are in use")
+    settings, problems = peek_settings()
+    if found.status != "ok":
+        return bad(problems[0])
+    add("settings", "ok",
+        f"parses, theme={settings.theme}, isolation={settings.code_isolation}")
 
 
 # Title, probe, and whether the probe itself breaking counts as a problem.
@@ -425,7 +426,7 @@ def run_doctor(stream=None, *, json_output: bool = False) -> int:
     *stream* defaults to :data:`sys.stdout`; ``json_output`` writes the same
     report as JSON. Returns ``0`` when every probe was happy, or a non-zero exit
     code when one reported a problem (an unwritable runtime directory, an
-    unparseable ``settings.json``, a function pack that did not load, or strict
+    unparseable ``settings.toml``, a function pack that did not load, or strict
     isolation selected with no confinement available). Never raises: each section is independently guarded,
     so even a wholly broken environment yields a report rather than a traceback.
     """

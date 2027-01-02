@@ -171,23 +171,28 @@ def abax_user_dirs(tmp_path_factory, monkeypatch):
     Plenty of code under test persists for real: ``MainWindow.closeEvent`` and
     the autosave timer, ``DependencyChooser.done()`` (fired by *any* dismissal),
     the Preferences / file-manager dialogs, and the TUI first-run prompt all
-    write ``settings.json`` to ``rt.CONFIG_DIR`` — and autodeps drops attempt
+    write ``settings.toml`` to ``rt.CONFIG_DIR`` — and autodeps drops attempt
     markers under ``rt.CACHE_DIR``. Un-redirected, a test that merely closes its
     window overwrites the developer's real settings with fixture defaults.
 
     Every consumer resolves these paths through the module attribute at call
-    time (``rt.CONFIG_DIR / "settings.json"``), so patching ``abax._runtime``
-    is sufficient. The dirs are created eagerly because ``save_settings`` does
-    not make parents — but in a private per-test temp dir, *not* inside
-    ``tmp_path``: several tests assert on ``tmp_path``'s exact contents
-    (test_nbrun, test_fileops) and must not find our scaffolding there.
+    time (settings through ``settings_path()``), so patching ``abax._runtime``
+    is sufficient. The dirs are created eagerly, but in a private per-test temp
+    dir, *not* inside ``tmp_path``: several tests assert on ``tmp_path``'s exact
+    contents (test_nbrun, test_fileops) and must not find our scaffolding there.
+
+    Windows has a second folder abax may have used. It is hidden here, so no
+    test can find a real settings file in it. A file found damaged blocks saving
+    for the rest of the process; each test starts with no block.
+
     Returns the redirect map keyed by attribute name, so a test that asserts
     on persisted files can locate them (e.g.
-    ``abax_user_dirs["CONFIG_DIR"] / "settings.json"``). A test needing its own
+    ``abax_user_dirs["CONFIG_DIR"] / "settings.toml"``). A test needing its own
     layout may still monkeypatch over this — its patch lands later and wins
     (see test_doctor.py).
     """
     import abax._runtime as rt
+    import abax.settings as settings_module
 
     base = tmp_path_factory.mktemp("abax-user-dirs")
     dirs = {}
@@ -202,6 +207,8 @@ def abax_user_dirs(tmp_path_factory, monkeypatch):
         d.mkdir(parents=True, exist_ok=True)
         monkeypatch.setattr(rt, name, d)
         dirs[name] = d
+    monkeypatch.setattr(rt, "config_dir_candidates", lambda: [rt.CONFIG_DIR])
+    monkeypatch.setattr(settings_module, "_blocks", {})
     return dirs
 
 

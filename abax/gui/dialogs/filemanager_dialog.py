@@ -311,20 +311,13 @@ class FileManagerDialog(QDialog):
         if settings is not None:
             settings.fm_buttons = list(getattr(settings, "fm_buttons", []) or []) + [
                 {"label": label.strip(), "command": command.strip()}]
-            self._persist_settings()
         self._reload_command_buttons()
         self._set_status(f"Button '{label.strip()}' added")
-
-    def _persist_settings(self) -> None:
-        settings = getattr(self._win, "_settings", None)
-        if settings is None:
-            return
-        try:
-            from .. import _runtime as rt
+        if settings is not None:
             from ...settings import save_settings
-            save_settings(settings, rt.CONFIG_DIR / "settings.json")
-        except Exception:
-            pass
+
+            if problems := save_settings(settings):
+                self._set_status(problems[0], ERROR)
 
     # --- helpers --------------------------------------------------------
     def _set_active(self, pane: _Pane) -> None:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .announce import RESULT
+from .announce import ERROR, RESULT
 
 
 class PaletteMixin:
@@ -98,6 +98,16 @@ class PaletteMixin:
         if dlg.exec() and dlg.chosen() is not None:
             dlg.chosen()()
 
+    def start_fresh_settings(self) -> None:
+        """Replace a damaged settings file with a new one, and say what was done.
+
+        The next save then writes what this session has changed.
+        """
+        from ..settings import start_fresh
+
+        fine, said = start_fresh(self._settings)
+        self._set_status(said, RESULT if fine else ERROR)
+
     def _palette_actions(self) -> dict:
         recording = getattr(self, "_recorder", None) and self._recorder.recording
         actions = {
@@ -121,6 +131,7 @@ class PaletteMixin:
             "Save As...": self.save_document_as,
             "Choose theme...": self.choose_theme,
             "Preferences...": self.show_preferences,
+            "Start fresh settings": self.start_fresh_settings,
             "Read status": self.read_status,
             "Next area": lambda: self.focus_area(1),
             "Previous area": lambda: self.focus_area(-1),

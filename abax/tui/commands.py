@@ -28,6 +28,6 @@ COMMAND_NAMES: tuple[str, ...] = (
     "eq", "extern", "f", "fill", "find", "fmt", "func", "functions", "help",
     "live", "macro", "macros", "map", "noauth", "paste", "pivot", "plot", "pt",
     "put", "py", "q", "q!", "quit", "r", "rec", "record", "redo", "replace",
-    "rpn", "sheet", "sheets", "sort", "stats", "table", "tasks", "theme", "tr",
-    "trace", "undo", "w", "wq", "write", "x", "yank",
+    "rpn", "settings-fresh", "sheet", "sheets", "sort", "stats", "table",
+    "tasks", "theme", "tr", "trace", "undo", "w", "wq", "write", "x", "yank",
 )

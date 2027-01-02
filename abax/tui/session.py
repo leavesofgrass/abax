@@ -21,11 +21,11 @@ def build_session(file: str | None = None, registry=None, *, announce_deps: bool
     """
     from .editor import TuiEditor
     from .themes import THEMES
-    from .. import _runtime as rt
     from ..engine.document import Document
-    from ..settings import load_settings
+    from ..settings import load_settings_report, save_settings
 
-    settings = load_settings(rt.CONFIG_DIR / "settings.json")
+    settings, report = load_settings_report()
+    messages = [*report.errors, *report.notes]
 
     # First run: point the user at their choices instead of silently installing.
     from .. import autodeps
@@ -38,11 +38,7 @@ def build_session(file: str | None = None, registry=None, *, announce_deps: bool
         print("  Pick specific ones:  pip install abax[science]  /  [excel]  /  "
               "[jupyter]  ...")
         settings.deps_prompted = True
-        try:
-            from ..settings import save_settings
-            save_settings(settings, rt.CONFIG_DIR / "settings.json")
-        except Exception:
-            pass
+        messages += save_settings(settings)
 
     # Honour the persisted live-data consent so REST/WEBSOCKET formulas work in
     # the TUI too (off unless the user opted in; a loaded file can't phone home).
@@ -58,4 +54,6 @@ def build_session(file: str | None = None, registry=None, *, announce_deps: bool
     editor = TuiEditor(doc, registry, settings)
     theme_name = getattr(settings, "tui_theme", "onyx")
     editor.theme_name = theme_name if theme_name in THEMES else "onyx"
+    # The settings first, then the init.py error the editor may have set.
+    editor.message = " ".join([*messages, *filter(None, [editor.message])])
     return editor

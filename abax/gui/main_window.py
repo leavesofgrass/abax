@@ -78,9 +78,11 @@ class _FormulaBar(QLineEdit):
 
 
 class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, SettingsMixin, QMainWindow):
-    def __init__(self, settings, state=None, registry=None) -> None:
+    def __init__(self, settings, state=None, registry=None, report=None) -> None:
         super().__init__()
         self._settings = settings
+        self._settings_report = report   # what loading them had to say, if anything
+        self._save_problem = ""          # the one the timed save showed last
         self._state = state
         self._macro_registry = registry
         self._theme = None
@@ -143,15 +145,23 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
         Called when the window is built, to show it, and again when the window
         first becomes active, to speak it.
         """
-        no_speech = "" if ANNOUNCE_SUPPORTED else "Announcements need PySide6"
+        problems = list(getattr(self._settings_report, "errors", ()))
+        notes = list(getattr(self._settings_report, "notes", ()))
+        # A sentence about the settings stays until something replaces it.
+        timeout = 0 if problems or notes else 8000
         errors = getattr(self.user_config, "errors", None)
         if errors:
-            text = f"Error: init.py: {errors[0].splitlines()[0][:120]}"
-            self._set_status(f"{text}. {no_speech}" if no_speech else text, ERROR,
-                             timeout_ms=8000)
-        elif no_speech:
-            self._set_status(no_speech, RESULT)
-        return bool(errors or no_speech)
+            problems.append(f"Error: init.py: {errors[0].splitlines()[0][:120]}")
+        if not ANNOUNCE_SUPPORTED:
+            notes.append("Announcements need PySide6")
+        said = problems + notes
+        if not said:
+            return False
+        text = " ".join([part if part.endswith(".") else f"{part}." for part in said[:-1]]
+                        + said[-1:])
+        self._set_status(text, ERROR if problems else RESULT,
+                         timeout_ms=timeout if problems else 0)
+        return True
 
     # --- construction -----------------------------------------------------
 
@@ -740,14 +750,19 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
             self._act(self._macros_menu, name, lambda checked=False, n=name: self._run_macro(n))
 
     def _start_autosave(self) -> None:
-        from .. import _runtime as rt
+        self._autosave = QTimer(self)
+        self._autosave.timeout.connect(self._timed_save)
+        self.restart_autosave()
+
+    def _timed_save(self) -> None:
+        """Save the settings; say a problem once, not at every tick."""
         from ..settings import save_settings
 
-        self._autosave = QTimer(self)
-        self._autosave.timeout.connect(
-            lambda: save_settings(self._settings, rt.CONFIG_DIR / "settings.json")
-        )
-        self.restart_autosave()
+        problems = save_settings(self._settings)
+        said = problems[0] if problems else ""
+        if said and said != self._save_problem:
+            self._set_status(said, ERROR)
+        self._save_problem = said
 
     def restart_autosave(self) -> None:
         """(Re)apply the autosave settings to the running timer.
@@ -909,7 +924,6 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
             pass
 
     def closeEvent(self, event) -> None:  # noqa: N802 (Qt override)
-        from .. import _runtime as rt
         from ..settings import save_settings
 
         # Stop the sandboxed console's worker thread + subprocess before teardown.
@@ -927,10 +941,7 @@ class MainWindow(PMMixin, NavigationMixin, DocumentMixin, DocumentIOMixin, Setti
             except Exception:
                 pass
         self._save_window_state()
-        try:
-            save_settings(self._settings, rt.CONFIG_DIR / "settings.json")
-        except Exception:
-            pass
+        save_settings(self._settings)
         super().closeEvent(event)
 
     # --- formula bar / selection -----------------------------------------

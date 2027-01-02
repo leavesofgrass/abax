@@ -1,7 +1,7 @@
 """The text-encoding policy: nothing in :mod:`abax` may leave an encoding implicit.
 
 abax has now been bitten twice by the same defect. Issue #1 was
-:mod:`abax.settings` reading a UTF-8 ``settings.json`` back as the platform
+:mod:`abax.settings` reading its UTF-8 settings file back as the platform
 locale and silently mojibaking the user's config. Issue #5 is
 ``abax.sandbox_windows._icacls`` decoding ``icacls`` output as strict UTF-8 —
 ``icacls`` writes the console OEM codepage, and ``ci.yml`` sets ``PYTHONUTF8=1``

@@ -1,6 +1,6 @@
 """Preferences — the one place to manage every persistent abax setting.
 
-A tabbed dialog over everything stored in ``settings.json``, grouped into logical
+A tabbed dialog over everything stored in ``settings.toml``, grouped into logical
 sections:
 
 * **Appearance** — GUI theme, TUI theme, OpenDyslexic font, default zoom, the
@@ -13,12 +13,12 @@ sections:
   dependencies auto-install.
 
 It reuses the existing persistence and live-apply machinery — the same
-``settings.json`` and the window's own ``set_theme`` / ``apply_dyslexic_font`` /
+``settings.toml`` and the window's own ``set_theme`` / ``apply_dyslexic_font`` /
 ``_set_zoom`` / ``set_toolbar_visible`` / ``set_vim_mode`` / ``set_code_isolation``
 / ``restart_autosave`` methods — rather than inventing a parallel mechanism.
 
 * **OK / Apply** write the values back through those methods and persist to
-  ``settings.json``.
+  ``settings.toml``.
 * **Cancel** discards pending changes and restores the live appearance (theme,
   font, zoom, toolbar, vim mode) that was active when the dialog opened.
 
@@ -48,6 +48,7 @@ from .._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
+from ..announce import ERROR
 from ...tui.themes import THEMES as _TUI_THEMES
 
 # (settings key, label) for the theme pickers — order matches the Format > Theme menu.
@@ -526,14 +527,11 @@ class PreferencesDialog(QDialog):
         self._orig_vim = vim
 
     def _persist(self) -> None:
-        from ... import _runtime as rt
         from ...settings import save_settings
 
-        try:
-            save_settings(self._settings, rt.CONFIG_DIR / "settings.json")
-        except Exception:
-            # Persistence is best-effort here; closing the window saves too.
-            pass
+        problems = save_settings(self._settings)
+        if problems and hasattr(self._win, "_set_status"):
+            self._win._set_status(problems[0], ERROR)
 
     # --- button handlers --------------------------------------------------
 

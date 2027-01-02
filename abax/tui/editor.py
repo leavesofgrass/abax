@@ -53,6 +53,7 @@ HELP_ENTRIES: list[tuple[str, str]] = [
     (":sheet <name|index>", "switch to a sheet (gt/gT for next/prev)"),
     (":sheets", "list the workbook's sheets"),
     (":theme <name>", "switch the colour theme"),
+    (":settings-fresh", "replace a damaged settings file; a copy is kept"),
     (":py <python>", "run a Python snippet against the sheet"),
     (":eq <latex>", "render LaTeX math to unicode"),
     (":!<cmd>", "run a shell command"),
@@ -87,6 +88,7 @@ class TuiEditor:
         # Power-user config: ~/.config/abax/init.py may rebind TUI keys and add
         # macro-menu entries. Loading never raises (a broken init.py is captured
         # as an error), so this can't block startup.
+        self.message = ""
         from ..userconfig import apply_user_functions, load_user_config
 
         self.user_config = load_user_config()
@@ -94,9 +96,9 @@ class TuiEditor:
         # into the live registries so =DOUBLE(...) etc. evaluate in this session.
         apply_user_functions(self.user_config)
         if self.user_config.errors:
-            self.message = "init.py: " + self.user_config.errors[0][:100]
+            self.message = "init.py: " + self.user_config.errors[0].splitlines()[0][:100]
         # Accessibility knobs, read defensively off the Wave-1 settings contract
-        # (older settings.json / structs simply lack them -> the features stay
+        # (older settings objects simply lack them -> the features stay
         # off). ``screen_reader`` swaps the grid header for a single-line,
         # reader-friendly view of the active cell; ``speak_on_move`` additionally
         # voices that line through the optional TTS engine on every cursor move.
@@ -145,7 +147,6 @@ class TuiEditor:
         self.describe_title = ""  # overrides the overlay title (e.g. for :trace)
         self.describe_idx = 0  # scroll offset when mode == describe
         self.spoken: list[str] = []  # last lines handed to TTS (drives tests/replay)
-        self.message = ""
         self.running = True
 
     @property
@@ -408,6 +409,12 @@ class TuiEditor:
             self._handle_replace(args)
         elif cmd == "theme":
             self._handle_theme(args)
+        elif cmd == "settings-fresh":
+            from ..settings import start_fresh
+
+            # Onward only: the terminal has no Preferences, so nothing of this
+            # session's settings is the user's own choice to write down.
+            self.message = start_fresh(self.settings, keep_session=False)[1]
         elif cmd in ("trace", "tr"):
             self._handle_trace(args)
         elif cmd == "sheet":

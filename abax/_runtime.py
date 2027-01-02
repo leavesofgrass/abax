@@ -116,10 +116,28 @@ SHARED_STATE_DIR = DATA_DIR
 for _d in (CONFIG_DIR, DATA_DIR, CACHE_DIR, LOG_DIR, EXCHANGE_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
+
+def config_dir_candidates() -> list[Path]:
+    """Every folder the settings may be in, ``CONFIG_DIR`` first. Creates none.
+
+    On Windows ``CONFIG_DIR`` is under ``LOCALAPPDATA`` with platformdirs and
+    under ``APPDATA`` without it, so installing or removing that optional
+    package would otherwise lose the settings.
+    """
+    folders = [CONFIG_DIR]
+    if sys.platform == "win32":
+        home = Path.home() / "AppData"
+        folders += [Path(os.environ.get("APPDATA", home / "Roaming")) / APP_NAME,
+                    Path(os.environ.get("LOCALAPPDATA", home / "Local")) / APP_NAME]
+    found: dict = {}
+    for folder in folders:
+        found.setdefault(os.path.normcase(folder), folder)
+    return list(found.values())
+
 # --- text encoding policy --------------------------------------------------
 # abax has shipped the same defect twice, from the same root cause: a call that
 # left the encoding implicit and so silently inherited whatever the platform
-# said that day. Issue #1 was settings.py reading a UTF-8 settings.json back as
+# said that day. Issue #1 was settings.py reading its own UTF-8 file back as
 # the platform locale (mojibake, and on some bytes a silent reset to defaults);
 # issue #5 was sandbox_windows._icacls decoding icacls output as strict UTF-8
 # under ci.yml's PYTHONUTF8=1. ~40 other call sites spell the encoding out by
@@ -133,7 +151,7 @@ for _d in (CONFIG_DIR, DATA_DIR, CACHE_DIR, LOG_DIR, EXCHANGE_DIR):
 # Two different problems hide under "encoding bug", and they do NOT take the
 # same fix:
 #
-#   FILES abax writes and reads back — settings.json, the state journal — are a
+#   FILES abax writes and reads back — the settings, the state journal — are a
 #   contract between abax and itself. UTF-8 on both sides, always. Use
 #   read_text_utf8 / write_text_utf8.
 #

@@ -80,7 +80,7 @@ def test_the_setting_picks_the_theme_at_startup(make, app, on, shown):
 
 def test_the_saved_theme_survives_and_comes_back(make, tmp_path):
     win = make(theme="nord", high_contrast=True)
-    path = tmp_path / "settings.json"
+    path = tmp_path / "settings.toml"
     save_settings(win._settings, path)
     loaded = load_settings(path)
     assert (loaded.theme, loaded.high_contrast) == ("nord", True)

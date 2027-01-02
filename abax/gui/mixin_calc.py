@@ -127,12 +127,14 @@ class CalcMixin:
         if not chosen:
             return
         self._settings.faceplate_assets_dir = chosen
-        from .. import _runtime as rt
         from ..settings import save_settings
 
-        save_settings(self._settings, rt.CONFIG_DIR / "settings.json")
+        problems = save_settings(self._settings)
         # rebuild an open faceplate so the new art takes effect immediately
         self._refresh_calculator()
+        if problems:
+            self._set_status(problems[0], ERROR)
+            return
         # Tell the user right away whether artwork was actually found under the
         # chosen folder (the resolver also searches a few levels down, so the
         # checkout root works — but an empty pick shouldn't fail silently).

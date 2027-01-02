@@ -195,7 +195,7 @@ def restricted_describe() -> str:
 # --- secrets: in-memory only, never persisted --------------------------------
 #
 # Connector credentials (a database DSN/password, a REST bearer token) must
-# never reach disk — not settings.json, not the workbook, not a log. The engine
+# never reach disk — not the settings, not the workbook, not a log. The engine
 # adapters already refuse to persist them (see abax/engine/dbapi.py and
 # abax/core/io/restimport.py); this holder gives the GUI a place to keep a
 # secret *for the lifetime of the process only*, and a redaction helper so a

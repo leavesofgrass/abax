@@ -9,6 +9,7 @@ from abax.settings import (
     SCHEMA_VERSION,
     Settings,
     _migrate_settings,
+    convert_json,
     load_settings,
     save_settings,
 )
@@ -16,7 +17,7 @@ from abax.state import StateManager
 
 
 def test_settings_roundtrip(tmp_path):
-    path = tmp_path / "settings.json"
+    path = tmp_path / "settings.toml"
     s = Settings()
     s.theme = "high_contrast"
     s.vim_mode = False
@@ -35,16 +36,15 @@ def test_settings_migration_v0_to_v1():
 
 def test_settings_migration_v8_to_v9_chart_backend(tmp_path):
     # v8 -> v9 is additive: the version chains to current and the new field is
-    # simply absent from the migrated dict (the dataclass/struct default fills it).
+    # simply absent from the migrated dict (the dataclass default fills it).
     data = {"schema_version": 8, "theme": "nord"}
     migrated = _migrate_settings(data)
     assert migrated["schema_version"] == SCHEMA_VERSION
     assert "chart_backend" not in migrated
-    # A v8 settings.json (no chart_backend key) loads and takes the default —
-    # identical under both the msgspec and the stdlib-json backend.
+    # A v8 settings.json (no chart_backend key) converts and takes the default.
     path = tmp_path / "settings.json"
     path.write_text(json.dumps(data))
-    loaded = load_settings(path)
+    loaded, _report = convert_json(path, tmp_path / "settings.toml")
     assert loaded.theme == "nord"
     assert loaded.chart_backend == "auto"
     assert Settings().chart_backend == "auto"
@@ -52,17 +52,17 @@ def test_settings_migration_v8_to_v9_chart_backend(tmp_path):
 
 def test_settings_migration_v9_to_v10_renames_obsidian_theme(tmp_path):
     # v9 -> v10: the default dark theme 'obsidian' became 'galaxy' in both
-    # front-ends. A saved 'obsidian' selection remaps; any other theme is kept.
+    # front-ends, and v11 -> v12 makes that 'onyx'. Any other theme is kept.
     migrated = _migrate_settings({"schema_version": 9, "theme": "obsidian",
                                   "tui_theme": "obsidian"})
     assert migrated["schema_version"] == SCHEMA_VERSION
-    assert migrated["theme"] == "galaxy" and migrated["tui_theme"] == "galaxy"
+    assert migrated["theme"] == "onyx" and migrated["tui_theme"] == "onyx"
     assert _migrate_settings({"schema_version": 9, "theme": "nord"})["theme"] == "nord"
-    # A v9 settings.json with the old name loads as galaxy end-to-end.
+    # A v9 settings.json with the old name converts to onyx end-to-end.
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({"schema_version": 9, "theme": "obsidian"}))
-    assert load_settings(path).theme == "galaxy"
-    assert Settings().theme == "galaxy" and Settings().tui_theme == "galaxy"
+    assert convert_json(path, tmp_path / "settings.toml")[0].theme == "onyx"
+    assert Settings().theme == "onyx" and Settings().tui_theme == "onyx"
 
 
 def test_save_json_is_atomic_and_roundtrips(tmp_path):

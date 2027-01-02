@@ -1,21 +1,39 @@
-"""Settings struct + JSON persistence (msgspec when available, stdlib fallback).
+"""abax's settings: what they are, and how they are kept in ``settings.toml``.
 
-Behaves identically with either backend, per the spec. Schema versioning uses
-lazy migration: migrate on read, write back so later reads are free.
+The file holds only what differs from the defaults. A save changes the lines of
+the settings that changed and keeps every other byte, so comments and settings
+this version does not know stay. A damaged file is copied and never written
+over; what went wrong comes back as sentences for the front ends to show.
+
+:mod:`abax.settingsfile` does the reading and writing of TOML.
 """
 
 from __future__ import annotations
 
+import copy
+import json
+import math
+import os
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from ._runtime import _HAS_MSGSPEC, read_text_utf8, write_text_utf8
+from . import _runtime as rt
+from . import settingsfile
+from .settingsfile import REMOVE
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 # Accepted values, the default first. A value outside the list (from a newer
 # abax, or a hand edit) behaves as the default.
 VIM_START_MODES = ("insert", "normal")
 ANNOUNCE_LEVELS = ("all", "errors", "none")
+CODE_ISOLATION_LEVELS = ("off", "restricted", "isolated", "strict")
+CALC_STYLES = ("image", "vector")
+CHART_BACKENDS = ("auto", "svg", "matplotlib")
+
+#: The first lines of a new file. Written once, and the user's from then on.
+HEADER = ("# abax settings. Only values that differ from the defaults are stored.\n"
+          "# Remove a line to return to the default. Unknown settings are kept.\n")
 
 
 def _migrate_settings(data: dict) -> dict:
@@ -85,6 +103,13 @@ def _migrate_settings(data: dict) -> dict:
         # Insert, which is the default. 'high_contrast' is kept as it is;
         # startup_theme() says what it means at launch.
         data["schema_version"] = 11
+    if v < 12:
+        # v11 -> v12: the default became 'onyx' (light gray on black). A saved
+        # 'galaxy' moves with it, once, in both front ends; it stays a choice.
+        for _k in ("theme", "tui_theme"):
+            if data.get(_k) == "galaxy":
+                data[_k] = "onyx"
+        data["schema_version"] = 12
     return data
 
 
@@ -97,206 +122,577 @@ def startup_theme(settings) -> str:
     return "high_contrast" if settings.high_contrast else settings.theme
 
 
-if _HAS_MSGSPEC:
-    import msgspec
+@dataclass
+class Settings:
+    theme: str = "onyx"
+    vim_mode: bool = True
+    tui_theme: str = "onyx"
+    zoom: float = 1.0
+    dyslexic_font: bool = False
+    calc_model: str = ""
+    calc_style: str = "image"
+    calc_degrees: bool = False
+    last_sheet: int = 0
+    last_cell: str = ""
+    code_consent: bool = False
+    # How code execution (console / scripts / macros) is isolated:
+    # "off" = in-process, no worker, no limits (fastest, full access, no
+    # crash isolation); "isolated" = out-of-process worker + resource limits
+    # (default); "strict" = also OS-confine filesystem + network (Phase 3).
+    code_isolation: str = "isolated"
+    faceplate_assets_dir: str = ""
+    show_toolbar: bool = True
+    # Periodic autosave of the settings: whether it runs, and how often.
+    autosave_enabled: bool = True
+    autosave_interval: int = 30  # seconds
+    recent_files: list = field(default_factory=list)
+    window_geometry: dict = field(default_factory=dict)
+    fm_buttons: list = field(default_factory=list)
+    auto_install: bool = True
+    deps_prompted: bool = False
+    # Iterative calculation: resolve circular references by capped fixed-point
+    # iteration instead of surfacing #CIRC! (off by default, like Excel).
+    calc_iterative: bool = False
+    calc_max_iterations: int = 100
+    calc_max_change: float = 0.001
+    # Accessibility.
+    high_contrast: bool = False
+    speak_on_move: bool = False       # TTS the active cell on cursor move (GUI/TUI)
+    tui_screen_reader: bool = False    # single-line, reader-friendly TUI rendering
+    # Whether third-party UDF/format plugins (entry_points) may load (consent).
+    plugins_enabled: bool = False
+    # Whether network live-data formulas (REST/WEBSOCKET) may open connections
+    # (consent). Off by default so a loaded workbook cannot phone home on open.
+    live_data_enabled: bool = False
+    # Whether closed-workbook external references (=[Book.abax]Sheet1!A1) may
+    # read other workbook files (consent). Off by default so an opened file
+    # cannot pull in other files on its own.
+    external_refs_enabled: bool = False
+    # Windowed cell store: >0 keeps at most that many cells resident per
+    # sheet (rest spilled to a private temp file); 0 (the default) = AUTO —
+    # only sheets with >= 100k populated cells are windowed, at the store's
+    # default 50k capacity, so small workbooks are untouched; -1 = never.
+    # A memory/latency trade-off that matters for very large *data* imports
+    # (lots of literal cells). See docs/configuration.md.
+    windowed_store_capacity: int = 0
+    # How embedded charts render in the GUI: "auto" = matplotlib when
+    # installed, else the built-in stdlib SVG renderer; "svg" = always the
+    # built-in renderer; "matplotlib" = matplotlib, falling back to SVG
+    # (with a status hint) when it is not installed.
+    chart_backend: str = "auto"
+    # The grid mode at launch when vim_mode is on; see VIM_START_MODES.
+    # "insert" = typing edits the cell until Escape; "normal" = letters are
+    # vim commands until i.
+    vim_start_mode: str = "insert"
+    # How much is announced through the screen reader; see ANNOUNCE_LEVELS.
+    # "all" = everything; "errors" = errors and mode changes; "none" = nothing.
+    announce_level: str = "all"
+    schema_version: int = SCHEMA_VERSION
 
-    class Settings(msgspec.Struct, kw_only=True):
-        theme: str = "galaxy"
-        vim_mode: bool = True
-        tui_theme: str = "galaxy"
-        zoom: float = 1.0
-        dyslexic_font: bool = False
-        calc_model: str = ""
-        calc_style: str = "image"
-        calc_degrees: bool = False
-        last_sheet: int = 0
-        last_cell: str = ""
-        code_consent: bool = False
-        # How code execution (console / scripts / macros) is isolated:
-        # "off" = in-process, no worker, no limits (fastest, full access, no
-        # crash isolation); "isolated" = out-of-process worker + resource limits
-        # (default); "strict" = also OS-confine filesystem + network (Phase 3).
-        code_isolation: str = "isolated"
-        faceplate_assets_dir: str = ""
-        show_toolbar: bool = True
-        # Periodic autosave of settings.json: whether it runs, and how often.
-        autosave_enabled: bool = True
-        autosave_interval: int = 30  # seconds
-        recent_files: list = []
-        window_geometry: dict = {}
-        fm_buttons: list = []
-        auto_install: bool = True
-        deps_prompted: bool = False
-        # Iterative calculation: resolve circular references by capped fixed-point
-        # iteration instead of surfacing #CIRC! (off by default, like Excel).
-        calc_iterative: bool = False
-        calc_max_iterations: int = 100
-        calc_max_change: float = 0.001
-        # Accessibility.
-        high_contrast: bool = False
-        speak_on_move: bool = False       # TTS the active cell on cursor move (GUI/TUI)
-        tui_screen_reader: bool = False    # single-line, reader-friendly TUI rendering
-        # Whether third-party UDF/format plugins (entry_points) may load (consent).
-        plugins_enabled: bool = False
-        # Whether network live-data formulas (REST/WEBSOCKET) may open connections
-        # (consent). Off by default so a loaded workbook cannot phone home on open.
-        live_data_enabled: bool = False
-        # Whether closed-workbook external references (=[Book.abax]Sheet1!A1) may
-        # read other workbook files (consent). Off by default so an opened file
-        # cannot pull in other files on its own.
-        external_refs_enabled: bool = False
-        # Windowed cell store: >0 keeps at most that many cells resident per
-        # sheet (rest spilled to a private temp file); 0 (the default) = AUTO —
-        # only sheets with >= 100k populated cells are windowed, at the store's
-        # default 50k capacity, so small workbooks are untouched; -1 = never.
-        # A memory/latency trade-off that matters for very large *data* imports
-        # (lots of literal cells). See docs/configuration.md.
-        windowed_store_capacity: int = 0
-        # How embedded charts render in the GUI: "auto" = matplotlib when
-        # installed, else the built-in stdlib SVG renderer; "svg" = always the
-        # built-in renderer; "matplotlib" = matplotlib, falling back to SVG
-        # (with a status hint) when it is not installed.
-        chart_backend: str = "auto"
-        # The grid mode at launch when vim_mode is on; see VIM_START_MODES.
-        # "insert" = typing edits the cell until Escape; "normal" = letters are
-        # vim commands until i.
-        vim_start_mode: str = "insert"
-        # How much is announced through the screen reader; see ANNOUNCE_LEVELS.
-        # "all" = everything; "errors" = errors and mode changes; "none" = nothing.
-        announce_level: str = "all"
-        schema_version: int = SCHEMA_VERSION
 
-    _encoder = msgspec.json.Encoder()
-    _decoder = msgspec.json.Decoder(Settings)
+# --- where each setting is in the file ---------------------------------------
 
-    def load_settings(path: Path) -> Settings:
+
+@dataclass(frozen=True)
+class Place:
+    """One setting's place in the file, and what it may hold."""
+
+    section: str                # "" is the top of the file
+    key: str
+    kind: str                   # bool, int, float, text, texts, buttons, window
+    allowed: tuple = ()
+
+    @property
+    def path(self) -> tuple:
+        return (*self.section.split("."), self.key) if self.section else (self.key,)
+
+
+TABLE = {
+    "theme": Place("display", "theme", "text"),
+    "vim_mode": Place("keyboard", "vim_mode", "bool"),
+    "tui_theme": Place("display", "terminal_theme", "text"),
+    "zoom": Place("display", "zoom", "float"),
+    "dyslexic_font": Place("display", "dyslexic_font", "bool"),
+    "calc_model": Place("calculator", "model", "text"),
+    "calc_style": Place("calculator", "style", "text", CALC_STYLES),
+    "calc_degrees": Place("calculator", "degrees", "bool"),
+    "last_sheet": Place("session", "last_sheet", "int"),
+    "last_cell": Place("session", "last_cell", "text"),
+    "code_consent": Place("code", "consent", "bool"),
+    "code_isolation": Place("code", "isolation", "text", CODE_ISOLATION_LEVELS),
+    "faceplate_assets_dir": Place("calculator", "faceplate_assets_dir", "text"),
+    "show_toolbar": Place("gui", "toolbar", "bool"),
+    "autosave_enabled": Place("autosave", "enabled", "bool"),
+    "autosave_interval": Place("autosave", "interval_secs", "int"),
+    "recent_files": Place("session", "recent_files", "texts"),
+    "window_geometry": Place("gui", "window", "window"),
+    "fm_buttons": Place("file_manager", "buttons", "buttons"),
+    "auto_install": Place("dependencies", "auto_install", "bool"),
+    "deps_prompted": Place("dependencies", "prompted", "bool"),
+    "calc_iterative": Place("calculation", "iterative", "bool"),
+    "calc_max_iterations": Place("calculation", "max_iterations", "int"),
+    "calc_max_change": Place("calculation", "max_change", "float"),
+    "high_contrast": Place("display", "high_contrast", "bool"),
+    "speak_on_move": Place("accessibility", "speak_on_move", "bool"),
+    "tui_screen_reader": Place("accessibility", "terminal_screen_reader", "bool"),
+    "plugins_enabled": Place("features", "plugins", "bool"),
+    "live_data_enabled": Place("features", "live_data", "bool"),
+    "external_refs_enabled": Place("features", "external_refs", "bool"),
+    "windowed_store_capacity": Place("features", "windowed_store_capacity", "int"),
+    "chart_backend": Place("display", "chart_backend", "text", CHART_BACKENDS),
+    "vim_start_mode": Place("keyboard", "vim_start_mode", "text", VIM_START_MODES),
+    "announce_level": Place("accessibility", "announce_level", "text", ANNOUNCE_LEVELS),
+    "schema_version": Place("", "schema_version", "int"),
+}
+
+_NAMES = {place.path: name for name, place in TABLE.items()}
+_SECTIONS = {place.path[:-1] for place in TABLE.values()}
+_WINDOW_KEYS = ("x", "y", "w", "h")
+_VERSION = ((), "schema_version")       # its place, as ``settingsfile.edit`` names it
+
+
+@dataclass
+class Report:
+    """What a load has to say. ``blocked`` means that nothing will be saved."""
+
+    errors: list = field(default_factory=list)
+    notes: list = field(default_factory=list)
+    blocked: bool = False
+
+
+# --- checking values ---------------------------------------------------------
+
+_WRONG = object()
+_WANTED = {"bool": "true or false", "int": "a whole number", "float": "a number",
+           "text": "text in quotes"}
+
+
+def _shown(value) -> str:
+    if value is None:
+        return "null"                          # settings.json may hold one
+    try:
+        return settingsfile.format_value(value)
+    except ValueError:                         # a date, say
+        return str(value)
+
+
+def _check_plain(where: str, kind: str, value, say):
+    """``value`` as the kind it must be, or ``_WRONG`` after saying so."""
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if kind == "bool" and isinstance(value, bool):
+        return value
+    if kind == "int" and number and isinstance(value, int):
+        return value
+    if kind == "float" and number:
         try:
-            raw = Path(path).read_bytes()
-        except Exception:
-            return Settings()
-        # A UTF-8 BOM is not valid JSON, so an editor that adds one (VS Code's
-        # "UTF-8 with BOM", PowerShell 5.1 redirection) would otherwise send the
-        # decode straight to the except below and silently reset the user's
-        # settings. The stdlib branch handles this via the utf-8-sig codec; the
-        # two back ends read the same file and must agree.
-        if raw.startswith(b"\xef\xbb\xbf"):
-            raw = raw[3:]
+            if math.isfinite(value):
+                return float(value)
+        except OverflowError:                  # a whole number past any decimal
+            pass
+    if kind == "text" and isinstance(value, str):
+        return value
+    say(f"{where} needs {_WANTED[kind]}, not {_shown(value)}.")
+    return _WRONG
+
+
+def _check_buttons(where: str, value, say):
+    if not isinstance(value, list):
+        say(f"{where} needs a list of label and command.")
+        return _WRONG
+    good = [{key: part for key, part in entry.items()
+             if isinstance(part, (str, int, float))}
+            for entry in value
+            if isinstance(entry, dict) and isinstance(entry.get("label"), str)
+            and isinstance(entry.get("command"), str)]
+    if left := len(value) - len(good):
+        say(f"{where}: {left} {'entry' if left == 1 else 'entries'} left out.")
+    return good
+
+
+def _check(name: str, value, say):
+    place = TABLE[name]
+    where = settingsfile.dotted(place.path)
+    if place.kind == "buttons":
+        return _check_buttons(where, value, say)
+    if place.kind == "texts":
+        if isinstance(value, list) and all(isinstance(item, str) for item in value):
+            return value
+        say(f"{where} needs a list of text.")
+        return _WRONG
+    if place.kind == "window":
+        if not isinstance(value, dict):
+            say(f"{where} needs x, y, w and h.")
+            return _WRONG
+        sides = {key: _check_plain(f"{where}.{key}", "int", value[key], say)
+                 for key in _WINDOW_KEYS if key in value}
+        return {key: side for key, side in sides.items() if side is not _WRONG}
+    value = _check_plain(where, place.kind, value, say)
+    if value is _WRONG or not place.allowed or value in place.allowed:
+        return value
+    # The chart code reads its setting in any case, with any spaces around it.
+    if name == "chart_backend" and value.strip().lower() in place.allowed:
+        return value
+    *most, last = place.allowed
+    say(f"{where} cannot be {_shown(value)}: use {', '.join(most)} or {last}.")
+    return _WRONG
+
+
+def _build(flat: dict, say) -> Settings:
+    """A Settings from values by attribute name; a wrong one keeps its default."""
+    good = {name: _check(name, flat[name], say)
+            for name in TABLE if name in flat and name != "schema_version"}
+    return Settings(schema_version=SCHEMA_VERSION, **{
+        name: value for name, value in good.items() if value is not _WRONG})
+
+
+def _flatten(values: dict) -> "tuple[dict, list[str]]":
+    """The file's values by attribute name, and the names of the unknown ones."""
+    flat: dict = {}
+    unknown: list[str] = []
+
+    def walk(table: dict, section: tuple) -> None:
+        for key, value in table.items():
+            path = (*section, key)
+            name = _NAMES.get(path)
+            if name is not None:
+                flat[name] = value
+                if name == "window_geometry" and isinstance(value, dict):
+                    unknown.extend(settingsfile.dotted((*path, other))
+                                   for other in value if other not in _WINDOW_KEYS)
+            elif isinstance(value, dict) and (value or path in _SECTIONS):
+                walk(value, path)
+            else:
+                unknown.append(settingsfile.dotted(path))
+
+    walk(values, ())
+    return flat, unknown
+
+
+# --- what changed ------------------------------------------------------------
+
+
+def _values(settings) -> dict:
+    return {item.name: copy.deepcopy(getattr(settings, item.name)) for item in fields(Settings)
+            if item.name != "schema_version"}
+
+
+def _remember(settings, like: "Settings | None" = None) -> None:
+    """Note what the file says, so a save writes only what differs from it.
+
+    The note is on the object, not one per file: two windows on one file each
+    save their own changes. It is not a field, so equality does not see it.
+    """
+    settings._saved = _values(settings if like is None else like)
+
+
+def _changes(settings) -> dict:
+    """What a save must do: a place in the file, and its new value or ``REMOVE``.
+
+    A Settings built in code was never loaded, so all of it counts as changed.
+    """
+    saved = getattr(settings, "_saved", None)
+    defaults = Settings()
+    changes: dict = {}
+    for name, now in _values(settings).items():
+        place = TABLE[name]
+        if saved is not None and saved[name] == now:
+            continue
+        if place.kind == "window":
+            now, before = now or {}, (saved or {}).get(name) or {}
+            for key in _WINDOW_KEYS:
+                if saved is None or now.get(key) != before.get(key):
+                    changes[place.path, key] = now.get(key, REMOVE)
+            continue
+        if now is None or now == getattr(defaults, name):
+            now = REMOVE
+        elif place.kind == "float":
+            now = float(now)
+        changes[place.path[:-1], place.key] = now
+    return changes
+
+
+# --- the file ----------------------------------------------------------------
+
+
+def settings_path() -> Path:
+    """Where the settings are, or will be. The one place that names the file.
+
+    Windows has had two settings folders, with and without ``platformdirs``, so
+    both are looked in. An old ``settings.json`` picks the folder its TOML file
+    goes in.
+    """
+    folders = [Path(folder) for folder in rt.config_dir_candidates()]
+    for name in ("settings.toml", "settings.json"):
+        for folder in folders:
+            if os.path.exists(folder / name):
+                return folder / "settings.toml"
+    return folders[0] / "settings.toml"
+
+
+#: Files that must not be saved to: the resolved path, then why, and the
+#: sentence a save answers with. Why is damaged, unreadable or not_converted.
+_blocks: dict = {}
+
+
+def _resolved(path) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _block(path, reason: str, sentence: str) -> None:
+    _blocks[_resolved(path)] = (reason, sentence)
+
+
+def _fresh_text() -> str:
+    return f"{HEADER}\n" + settingsfile.dumps({"schema_version": SCHEMA_VERSION})
+
+
+# --- loading -----------------------------------------------------------------
+
+#: Upgrades from version 13 on, by the version they lead to. Each changes the
+#: values by attribute name in place. Older steps are for settings.json only.
+_TOML_STEPS: dict = {}
+
+
+def _problem(path: Path, found) -> str:
+    """The first sentence about a file that cannot be used."""
+    if found.status == "unreadable":
+        return f"Settings not read: {path.name} could not be opened."
+    line = f"line {found.line} of " if found.line else ""
+    return f"Settings damaged: {line}{path.name}."
+
+
+def _copy_sentence(path: Path) -> str:
+    kept, _reason = settingsfile.keep_copy(path)
+    return f"A copy is kept as {kept.name}." if kept else "No copy could be made."
+
+
+def _from_toml(values: dict, name: str, report: Report) -> Settings:
+    flat, unknown = _flatten(values)
+    version = flat.get("schema_version", SCHEMA_VERSION)
+    if isinstance(version, bool) or not isinstance(version, int):
+        _check("schema_version", version, report.errors.append)
+        version = SCHEMA_VERSION
+    before = None
+    if version < SCHEMA_VERSION:
+        before = _build(flat, lambda _sentence: None)
+        flat = copy.deepcopy(flat)
+        for step in range(max(version, 12) + 1, SCHEMA_VERSION + 1):
+            if step in _TOML_STEPS:
+                _TOML_STEPS[step](flat)
+    settings = _build(flat, report.errors.append)
+    _remember(settings, before)
+    if version > SCHEMA_VERSION:
+        settings.schema_version = version
+        report.notes.append(f"{name} is from a newer abax. "
+                            "Settings this version does not know are kept.")
+    if unknown:
+        report.notes.append(f"Unknown settings kept: {', '.join(unknown)}.")
+    return settings
+
+
+def _load_toml(path: Path) -> "tuple[Settings, Report]":
+    _blocks.pop(_resolved(path), None)
+    found, report = settingsfile.read(path), Report()
+    if found.status == "ok":
+        return _from_toml(found.values, path.name, report), report
+    if found.status == "damaged":
+        report.errors.append(
+            f"{_problem(path, found)} {_copy_sentence(path)} Defaults are in use and "
+            "changes are not saved. To start over, use Start fresh settings.")
+        _block(path, "damaged", f"Settings not saved: {path.name} is damaged.")
+    elif found.status == "unreadable":
+        report.errors.append(f"{_problem(path, found)} "
+                             "Defaults are in use and changes are not saved.")
+        _block(path, "unreadable", f"Settings not saved: {path.name} could not be opened.")
+    report.blocked = bool(report.errors)
+    settings = Settings()
+    _remember(settings)
+    return settings, report
+
+
+def load_settings_report(path=None) -> "tuple[Settings, Report]":
+    """The settings, and what there is to say about them. Never raises.
+
+    With no path it is the user's own file, and an old ``settings.json`` is
+    converted. A path is always TOML and nothing is converted.
+    """
+    if path is not None:
+        return _load_toml(Path(path))
+    target = settings_path()
+    source = target.with_name("settings.json")
+    if not os.path.exists(target) and os.path.exists(source):
+        return convert_json(source, target)
+    return _load_toml(target)
+
+
+def load_settings(path=None) -> Settings:
+    """``load_settings_report`` without the report."""
+    return load_settings_report(path)[0]
+
+
+def read_json(path: Path) -> "tuple[str, dict | None]":
+    """A settings.json as one of: ok, unreadable, damaged, version."""
+    try:
+        with open(path, "rb") as file:
+            data = file.read()
+    except OSError:
+        return "unreadable", None
+    try:
+        values = json.loads(data.decode("utf-8-sig"))
+    except (ValueError, RecursionError):
+        return "damaged", None
+    if not isinstance(values, dict):
+        return "damaged", None
+    version = values.get("schema_version", 0)
+    if isinstance(version, bool) or not isinstance(version, int):
+        return "version", None
+    return "ok", _migrate_settings(values)
+
+
+def convert_json(json_path, toml_path) -> "tuple[Settings, Report]":
+    """Write the settings of a settings.json as TOML, and return them.
+
+    The JSON file is only read: abax 0.1.21 still runs from it. The new file is
+    read back and compared before it gets its name.
+    """
+    json_path, toml_path = Path(json_path), Path(toml_path)
+    _blocks.pop(_resolved(toml_path), None)
+    old, new, report = json_path.name, toml_path.name, Report()
+    status, flat = read_json(json_path)
+    settings = _build(flat or {}, report.errors.append)
+    _remember(settings)
+    if status == "ok":
+        tree: dict = {}
+        for (section, key), value in _changes(Settings(**_values(settings))).items():
+            if value is not REMOVE:
+                table = tree
+                for part in section:
+                    table = table.setdefault(part, {})
+                table[key] = value
+
+        def reads_back(path) -> bool:
+            found, check = settingsfile.read(path), Report()
+            return (found.status == "ok"
+                    and _from_toml(found.values, new, check) == settings
+                    and check == Report())
+
         try:
-            # Decode to a dict first so schema migrations (field renames /
-            # value remaps, e.g. obsidian -> galaxy) run before the struct is
-            # built; unknown/removed keys are ignored by the struct conversion.
-            data = msgspec.json.decode(raw)
-            if isinstance(data, dict):
-                return msgspec.convert(_migrate_settings(data), Settings)
-            return _decoder.decode(raw)
-        except Exception:
-            return Settings()
+            text = f"{HEADER}\n" + settingsfile.dumps({"schema_version": SCHEMA_VERSION, **tree})
+            os.makedirs(toml_path.parent, exist_ok=True)
+            settingsfile.write_atomic(toml_path, text, check=reads_back)
+            report.notes.append(f"Settings are now in {new}.")
+        except (settingsfile.CheckFailed, OSError, ValueError):
+            report.errors.insert(0, f"Settings not converted: {new} could not be checked. "
+                                    f"Still using {old}; changes are not saved.")
+            report.blocked = True
+            _block(toml_path, "not_converted", f"Settings not saved: {old} was not converted.")
+    elif status == "unreadable":
+        report.errors.append(f"Settings not read: {old} could not be opened. "
+                             "Defaults are in use and changes are not saved.")
+        report.blocked = True
+        _block(toml_path, "unreadable", f"Settings not saved: {old} could not be opened.")
+    elif status == "damaged":
+        report.errors.append(f"Settings damaged: {old}. {_copy_sentence(json_path)} "
+                             "Defaults are in use.")
+    else:
+        report.errors.append(f"{old} has a version abax cannot read. Defaults are in use.")
+    return settings, report
 
-    def save_settings(s: "Settings", path: Path) -> None:
-        Path(path).write_bytes(_encoder.encode(s))
 
-else:
-    import json
-    from dataclasses import asdict, dataclass, field
+def peek_settings(path=None) -> "tuple[Settings, list[str]]":
+    """The settings and their problems, for looking only.
 
-    @dataclass
-    class Settings:  # type: ignore[no-redef]
-        theme: str = "galaxy"
-        vim_mode: bool = True
-        tui_theme: str = "galaxy"
-        zoom: float = 1.0
-        dyslexic_font: bool = False
-        calc_model: str = ""
-        calc_style: str = "image"
-        calc_degrees: bool = False
-        last_sheet: int = 0
-        last_cell: str = ""
-        code_consent: bool = False
-        # See the msgspec branch above for the meaning of code_isolation.
-        code_isolation: str = "isolated"
-        faceplate_assets_dir: str = ""
-        show_toolbar: bool = True
-        # Periodic autosave of settings.json: whether it runs, and how often.
-        autosave_enabled: bool = True
-        autosave_interval: int = 30  # seconds
-        recent_files: list = field(default_factory=list)
-        window_geometry: dict = field(default_factory=dict)
-        fm_buttons: list = field(default_factory=list)
-        auto_install: bool = True
-        deps_prompted: bool = False
-        # Iterative calculation: resolve circular references by capped fixed-point
-        # iteration instead of surfacing #CIRC! (off by default, like Excel).
-        calc_iterative: bool = False
-        calc_max_iterations: int = 100
-        calc_max_change: float = 0.001
-        # Accessibility.
-        high_contrast: bool = False
-        speak_on_move: bool = False       # TTS the active cell on cursor move (GUI/TUI)
-        tui_screen_reader: bool = False    # single-line, reader-friendly TUI rendering
-        # Whether third-party UDF/format plugins (entry_points) may load (consent).
-        plugins_enabled: bool = False
-        # Whether network live-data formulas (REST/WEBSOCKET) may open connections
-        # (consent). Off by default so a loaded workbook cannot phone home on open.
-        live_data_enabled: bool = False
-        # Whether closed-workbook external references (=[Book.abax]Sheet1!A1) may
-        # read other workbook files (consent). Off by default so an opened file
-        # cannot pull in other files on its own.
-        external_refs_enabled: bool = False
-        # Windowed cell store: >0 keeps at most that many cells resident per
-        # sheet (rest spilled to a private temp file); 0 (the default) = AUTO —
-        # only sheets with >= 100k populated cells are windowed, at the store's
-        # default 50k capacity, so small workbooks are untouched; -1 = never.
-        # A memory/latency trade-off that matters for very large *data* imports
-        # (lots of literal cells). See docs/configuration.md.
-        windowed_store_capacity: int = 0
-        # See the msgspec branch above for the meaning of the next three.
-        chart_backend: str = "auto"
-        vim_start_mode: str = "insert"
-        announce_level: str = "all"
-        schema_version: int = SCHEMA_VERSION
+    Writes, copies, converts and blocks nothing.
+    """
+    target = settings_path() if path is None else Path(path)
+    source, report = target.with_name("settings.json"), Report()
+    if path is None and not os.path.exists(target) and os.path.exists(source):
+        status, flat = read_json(source)
+        if status != "ok":
+            report.errors.append({
+                "unreadable": f"Settings not read: {source.name} could not be opened.",
+                "damaged": f"Settings damaged: {source.name}.",
+                "version": f"{source.name} has a version abax cannot read."}[status])
+        return _build(flat or {}, report.errors.append), report.errors
+    found = settingsfile.read(target)
+    if found.status in ("damaged", "unreadable"):
+        report.errors.append(_problem(target, found))
+    return _from_toml(found.values, target.name, report), report.errors
 
-    # settings.json is UTF-8, always — never the platform locale. The two back
-    # ends write the same file to the same path and users do swap between them
-    # (msgspec ships in the 'thin'/'all' extras; a bare install and the portable
-    # abax.pyz run this branch), and msgspec's JSON is UTF-8 with non-ASCII left
-    # raw. Reading that back through, say, cp1252 corrupts every accented theme
-    # name and recent-file path *without raising* — and load_settings keeps the
-    # mangled value because it is still structurally valid. So: explicit here.
-    #
-    # The write side keeps json.dumps' ensure_ascii=True default, so this branch
-    # still emits pure ASCII (ø) where msgspec emits raw UTF-8. That is a
-    # deliberate divergence, not an oversight: byte-identical files are not
-    # achievable anyway (msgspec's encoder is compact, this one indents), while
-    # an ASCII-only file is decoded correctly by *every* reader — including the
-    # locale-dependent loader in already-released abax builds, which a user can
-    # still land on by downgrading or reaching for an older abax.pyz. Mutual
-    # readability is the contract; the encoding= on read is what delivers it.
-    #
-    # Read as utf-8-sig, write as utf-8 — via _runtime's read_text_utf8 /
-    # write_text_utf8 rather than a pair of constants spelled out here. The -sig
-    # codec strips a UTF-8 BOM when one is present and is plain utf-8 when it is
-    # not, so a settings.json saved by an editor that adds a BOM (VS Code's
-    # "UTF-8 with BOM", PowerShell 5.1 redirection) still loads instead of
-    # silently resetting to defaults. We never write one. The msgspec branch
-    # strips the same three bytes for the same reason — the two back ends
-    # diverging on encoding is what caused this bug in the first place, so they
-    # do not get to diverge on the BOM either.
-    #
-    # This module is where the drift happened, so this module does not get to
-    # keep its own copy of the answer. _runtime owns the spelling now; it is
-    # dependency-free (imported unconditionally at the top of this file, so the
-    # no-msgspec fallback here still needs nothing but the stdlib), and reusing
-    # it is what keeps the ~40 hand-written call sites from disagreeing again.
 
-    def load_settings(path: Path) -> "Settings":
-        try:
-            data = json.loads(read_text_utf8(path))
-            data = _migrate_settings(data)
-            return Settings(
-                **{k: v for k, v in data.items() if k in Settings.__dataclass_fields__}
-            )
-        except Exception:
-            return Settings()
+# --- saving ------------------------------------------------------------------
 
-    def save_settings(s: "Settings", path: Path) -> None:
-        write_text_utf8(path, json.dumps(asdict(s), indent=2))
+
+def save_settings(settings, path=None) -> "list[str]":
+    """Save what changed since the load. Never raises.
+
+    Returns the problems as sentences to show: none when it worked, or when
+    there was nothing to save.
+    """
+    target = settings_path() if path is None else Path(path)
+    failed = f"Settings not saved: {target.name}"
+    try:
+        changes = _changes(settings)
+        if not changes:
+            return []
+        if block := _blocks.get(_resolved(target)):
+            return [block[1]]
+        found = settingsfile.read(target)
+        if found.status == "damaged":
+            settingsfile.keep_copy(target)
+            _block(target, "damaged", f"{failed} is damaged.")
+            return [f"{failed} is damaged."]
+        if found.status == "unreadable":
+            return [f"{failed} could not be opened."]
+        text = _fresh_text()
+        if found.status == "ok":
+            text = found.text
+            version = found.values.get("schema_version", 0)
+            if isinstance(version, int) and not isinstance(version, bool) \
+                    and version < SCHEMA_VERSION:
+                changes = {_VERSION: SCHEMA_VERSION, **changes}
+        new = settingsfile.edit(text, changes)
+        if new != found.text or found.status == "missing":
+            os.makedirs(target.parent, exist_ok=True)
+            settingsfile.write_atomic(target, new)
+        _remember(settings)
+        return []
+    except settingsfile.EditRefused as exc:
+        return [f"{failed} has a line abax cannot change safely. {exc}"]
+    except OSError:
+        return [f"{failed} could not be written."]
+    except (ValueError, TypeError):
+        return ["Settings not saved: a value holds text that cannot be written."]
+
+
+def start_fresh(settings, path=None, keep_session: bool = True) -> "tuple[bool, str]":
+    """Replace a damaged settings file with a new one. Says what it did.
+
+    Returns whether all is well, and the sentence to show. With ``keep_session``
+    the next save writes what this session has changed from the defaults;
+    without it, only what is changed from now on.
+    """
+    target = settings_path() if path is None else Path(path)
+    reason, _sentence = _blocks.get(_resolved(target), (None, ""))
+    if reason == "unreadable":
+        return False, "Settings file cannot be opened. Nothing was changed."
+    if reason == "not_converted":
+        return False, "Settings were not converted. Nothing was changed."
+    if reason is not None and settingsfile.read(target).status == "ok":
+        reason = None                          # repaired by hand since: leave it be
+        del _blocks[_resolved(target)]
+    if reason is None:
+        return True, "Settings are fine. Nothing to do."
+    kept, _why = settingsfile.keep_copy(target)
+    if kept is None and not os.path.exists(target):
+        kept = next(iter(reversed(settingsfile.copies(target))), None)
+    if kept is None:
+        return False, "Settings not started fresh: no copy could be made."
+    try:
+        settingsfile.write_atomic(target, _fresh_text())
+    except OSError:
+        return False, f"Settings not started fresh: {target.name} could not be written."
+    del _blocks[_resolved(target)]
+    if settings is not None:
+        _remember(settings, Settings() if keep_session else None)
+    return True, f"Settings started fresh. The damaged file is kept as {kept.name}."

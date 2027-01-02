@@ -19,7 +19,7 @@ from .._qtcompat import (
     QVBoxLayout,
     QWidget,
 )
-from ..announce import PROGRESS, RESULT, Kind, announcer_for
+from ..announce import ERROR, PROGRESS, RESULT, Kind, announcer_for
 from ... import autodeps
 
 
@@ -137,12 +137,11 @@ class DependencyChooser(QDialog):
         if settings is None:
             return
         settings.deps_prompted = True
-        try:
-            from ... import _runtime as rt
-            from ...settings import save_settings
-            save_settings(settings, rt.CONFIG_DIR / "settings.json")
-        except Exception:
-            pass
+        from ...settings import save_settings
+
+        problems = save_settings(settings)
+        if problems and hasattr(self._win, "_set_status"):
+            self._win._set_status(problems[0], ERROR)
 
     def done(self, result: int) -> None:  # noqa: N802 (Qt override)
         # One-shot, like the code-consent / terminal gate: however the chooser is

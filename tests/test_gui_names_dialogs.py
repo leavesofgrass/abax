@@ -351,7 +351,7 @@ def test_installing_nothing_says_so(win, monkeypatch):
 
     monkeypatch.setattr(autodeps, "ensure_feature", lambda _key: [])
     monkeypatch.setattr(autodeps, "set_enabled", lambda _on: None)
-    monkeypatch.setattr("abax.settings.save_settings", lambda *a, **k: None)
+    monkeypatch.setattr("abax.settings.save_settings", lambda *a, **k: [])
     _class("DependencyChooser")(win)._install()
     assert win.heard == [("Nothing to install, all present", False)]
 

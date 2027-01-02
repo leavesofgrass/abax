@@ -463,7 +463,7 @@ def test_preferences_saves_both(prefs, rig, abax_user_dirs):
     prefs._select(prefs._vim_start, "normal")
     prefs._select(prefs._announce, "errors")
     prefs._on_ok()
-    saved = load_settings(abax_user_dirs["CONFIG_DIR"] / "settings.json")
+    saved = load_settings(abax_user_dirs["CONFIG_DIR"] / "settings.toml")
     for settings in (rig.win._settings, saved):
         assert (settings.vim_start_mode, settings.announce_level) == ("normal", "errors")
     assert rig.win._mode == State(Mode.INSERT)  # the start mode waits for a start

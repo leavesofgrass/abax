@@ -2,7 +2,7 @@
 
 Every test here asserts two things at once: the report *emits* the section it
 claims to, and the probe *survives* a hostile environment (missing dirs, a
-corrupt ``settings.json``, a confinement selector that raises) without ever
+corrupt ``settings.toml``, a confinement selector that raises) without ever
 raising — degrading to a non-zero exit code instead.
 
 Pure stdlib + abax core; no optional deps, no Qt.
@@ -147,20 +147,48 @@ def test_missing_directory_is_reported_not_crashed(monkeypatch, tmp_path):
     assert "Python & platform" in out
 
 
-def test_broken_settings_json_is_reported_not_crashed(monkeypatch, tmp_path):
-    """A corrupt settings.json is flagged (non-zero) without raising."""
+def _with_settings(monkeypatch, tmp_path, **files):
+    """The report with these files in the settings folder, which stays as it was."""
     config = tmp_path / "config"
     config.mkdir(parents=True, exist_ok=True)
-    (config / "settings.json").write_text("{ this is not valid json ", encoding="utf-8")
-
+    for name, text in files.items():
+        (config / name.replace("_", ".")).write_text(text, encoding="utf-8")
+    before = {path.name: path.read_bytes() for path in config.iterdir()}
     code, out = _run(monkeypatch, tmp_path, CONFIG_DIR=config)
+    assert {path.name: path.read_bytes() for path in config.iterdir()} == before
+    return code, out
+
+
+def test_broken_settings_file_is_reported_not_crashed(monkeypatch, tmp_path):
+    """A corrupt settings.toml is flagged (non-zero) without raising, or a copy."""
+    code, out = _with_settings(monkeypatch, tmp_path, settings_toml="[display]\nzoom = = 2\n")
     assert code != 0
-    assert "does not parse" in out
+    assert "Settings damaged: line 2 of settings.toml." in out
+
+
+def test_good_settings_and_old_damaged_copies(monkeypatch, tmp_path):
+    code, out = _with_settings(
+        monkeypatch, tmp_path, settings_toml="[code]\nisolation = 'off'\n",
+        settings_toml_bad="[", settings_json_bad="{")
+    assert code == 0
+    assert "parses, theme=onyx, isolation=off" in out
+    assert "settings.toml.bad, settings.json.bad" in out
+
+
+@pytest.mark.parametrize("text, code, said", [
+    ("{}", 0, "settings.json found; it will be converted at the next start."),
+    ("{ this is not valid json ", 1,
+     "settings.json is damaged. abax will keep a copy and use defaults at the next start."),
+])
+def test_an_old_settings_file_is_only_looked_at(monkeypatch, tmp_path, text, code, said):
+    got, out = _with_settings(monkeypatch, tmp_path, settings_json=text)
+    assert (got != 0) == (code != 0)
+    assert said in " ".join(out.split())
 
 
 def test_absent_settings_is_ok(monkeypatch, tmp_path):
-    """No settings.json is fine (defaults get written on first run) -> exit 0."""
-    code, out = _run(monkeypatch, tmp_path)  # temp config has no settings.json
+    """No settings file is fine, the defaults need none -> exit 0."""
+    code, out = _run(monkeypatch, tmp_path)  # temp config has no settings file
     assert code == 0
     assert "absent" in out
 

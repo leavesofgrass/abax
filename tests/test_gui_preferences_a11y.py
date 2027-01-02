@@ -2,7 +2,7 @@
 
 Covers the three Wave-1 accessibility flags exposed on the new tab:
 ``high_contrast``, ``speak_on_move``, ``tui_screen_reader``. Loading reflects the
-current settings; OK persists changes to ``settings.json``; Cancel discards them.
+current settings; OK persists changes to ``settings.toml``; Cancel discards them.
 
 Driven offscreen (QT_QPA_PLATFORM=offscreen) like the other GUI tests.
 """
@@ -40,7 +40,7 @@ def win(app):
 
 @pytest.fixture()
 def cfg(abax_user_dirs):
-    """The temp dir settings.json persists into (redirected suite-wide by the
+    """The temp dir settings.toml persists into (redirected suite-wide by the
     autouse ``abax_user_dirs`` fixture in conftest) — read it back from here."""
     return abax_user_dirs["CONFIG_DIR"]
 
@@ -90,8 +90,8 @@ def test_ok_persists_accessibility_settings(win, cfg):
     assert s.speak_on_move is True
     assert s.tui_screen_reader is True
 
-    # ...and written to settings.json in the temp config dir.
-    written = load_settings(cfg / "settings.json")
+    # ...and written to settings.toml in the temp config dir.
+    written = load_settings(cfg / "settings.toml")
     assert written.high_contrast is True
     assert written.speak_on_move is True
     assert written.tui_screen_reader is True
@@ -108,7 +108,7 @@ def test_ok_can_disable_accessibility_settings(win, cfg):
     dlg._tui_screen_reader.setChecked(False)
     dlg._on_ok()
 
-    written = load_settings(cfg / "settings.json")
+    written = load_settings(cfg / "settings.toml")
     assert written.high_contrast is False
     assert written.speak_on_move is False
     assert written.tui_screen_reader is False
@@ -129,4 +129,4 @@ def test_cancel_discards_accessibility_changes(win, cfg):
     assert win._settings.high_contrast is False
     assert win._settings.speak_on_move is False
     assert win._settings.tui_screen_reader is False
-    assert not (cfg / "settings.json").exists()
+    assert not (cfg / "settings.toml").exists()

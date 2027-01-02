@@ -36,7 +36,7 @@ def win(app):
 
 @pytest.fixture()
 def cfg(abax_user_dirs):
-    """The temp dir settings.json persists into (redirected suite-wide by the
+    """The temp dir settings.toml persists into (redirected suite-wide by the
     autouse ``abax_user_dirs`` fixture in conftest) — read it back from here."""
     return abax_user_dirs["CONFIG_DIR"]
 
@@ -91,8 +91,8 @@ def test_ok_persists_changes(win, cfg):
     # ...and the isolation change flowed through set_code_isolation (menu synced).
     assert win._isolation_actions["off"].isChecked()
 
-    # ...and written to settings.json in the temp config dir.
-    written = load_settings(cfg / "settings.json")
+    # ...and written to settings.toml in the temp config dir.
+    written = load_settings(cfg / "settings.toml")
     assert written.theme == "solarized"
     assert written.code_isolation == "off"
     assert written.autosave_interval == 120
@@ -114,8 +114,8 @@ def test_cancel_discards_changes(win, cfg):
     assert win._settings.theme == "nord"
     assert win._settings.code_isolation == "isolated"
     assert win._settings.autosave_interval != 99
-    # No settings.json was written by Cancel.
-    assert not (cfg / "settings.json").exists()
+    # No settings.toml was written by Cancel.
+    assert not (cfg / "settings.toml").exists()
 
 
 def test_menu_has_preferences(win):
