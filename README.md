@@ -94,7 +94,7 @@ Each guide below links to a tested, runnable example.
   [file manager](https://leavesofgrass.github.io/abax/file-manager/), a budget
   wizard, and a LaTeX equation editor.
 - **[Approachable UI](https://leavesofgrass.github.io/abax/gui-guide/)** — a
-  command palette, twelve themes, screen-reader labels with optional spoken
+  command palette, thirteen themes, screen-reader labels with optional spoken
   cell readout, and an OpenDyslexic font fetched on demand.
 
 ## Develop

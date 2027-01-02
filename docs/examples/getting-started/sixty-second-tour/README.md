@@ -24,9 +24,9 @@ here** — this is a walkthrough; launch the app and follow along.
 
 ## Worth knowing on day one
 
-- **Themes**: *View → Theme* — twelve presets (Galaxy, Dracula, Tokyo
-  Night, Gruvbox Dark, Monokai, Nord, Solarized, CRT green/amber,
-  High-contrast, Light, Dark One) with a live preview.
+- **Themes**: *View → Theme* — thirteen presets (Onyx, the default; Galaxy,
+  Dark One, Dracula, Tokyo Night, Gruvbox Dark, Monokai, Nord, Solarized, CRT
+  green/amber, Light and High contrast) with a live preview.
 - **The RPN calculator**: `Ctrl+K` — an HP-style keypad that can pull the
   active cell onto its stack and write results back.
 - **The Python console**: `Ctrl+Shift+Y` — a REPL wired to the live
