@@ -15,8 +15,8 @@ the virtualized grid).
 
 from __future__ import annotations
 
-from .._qtcompat import QAbstractItemView, QEvent, QObject, Qt, QTableView
 from .grid_view import FrozenDelegate
+from .._qtcompat import QAbstractItemView, QEvent, QObject, Qt, QTableView
 
 
 class FrozenPanes(QObject):
